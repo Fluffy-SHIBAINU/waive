@@ -751,22 +751,44 @@ _AGB_BENCHMARK = re.compile(
     r"(?: by (?:the |a |each |our )?[\w'&-]+(?: [\w'&-]+)?)??"
     r" (?:to )?" + _INSURED_GROUP + r"\b"
 )
-# The words that make the benchmark a price comparison: "not more than", "cannot exceed",
-# "limited to", "equal to", "discounted to".
+# The words that make the benchmark a price comparison: "not more than", "charge more for ...
+# than", "cannot exceed", "in excess of", "limited to", "equal to", "discounted to". "More",
+# "greater" and "higher" count only with their "than", and "limit" only as "limited to" or
+# "limit of", so "limited income" and "for more information" are no comparison.
 _COMPARISON = re.compile(
-    r"\b(?:more|greater|higher|less|exceed\w*|limit\w*|equal|equivalent|discounted to|reduced to)\b"
+    r"\b(?:(?:more|greater|higher)\b[^.;]{0,80}?\bthan|in excess of|limited to|limit of|less"
+    r"|exceed\w*|equal|equivalent|discounted to|reduced to)\b"
 )
 # A clause boundary inside the quote: "." or ";" before more text, the " || " join, a list glyph,
-# a colon or " - " before more text, and ", and|but|while|however|although|so". Another clause
-# may name insured patients in words _INSURED_WORDS does not list (health plan, insurer).
+# a one-character list marker ("(a) ", "1) ", "(1) "), a colon or " - " before more text, and
+# ", and|but|while|however|although|so". Another clause may name insured patients in words
+# _INSURED_WORDS does not list (health plan, insurer). The glyphs are escaped so none can vanish:
+# the bullets, the middle dot, the Symbol font's Private Use Area bullets (U+F0B7, U+F0A7,
+# U+F0FC, U+F0D8, U+F076), the check mark, the white circle, the pointer, the diamond and the
+# bullet operator.
 _CAP_CLAUSE_BOUNDARY = re.compile(
-    r"[.;](?=\s+\S)|\s\|\|\s|[•●▪◦■➢·]|:\s+\S|\s-\s"
+    r"[.;](?=\s+\S)|\s\|\|\s"
+    r"|[\u2022\u25cf\u25aa\u25e6\u25a0\u27a2\u00b7\uf0b7\uf0a7\uf0fc\uf0d8\uf076\u2713\u25cb"
+    r"\u25ba\u2756\u2219]"
+    r"|(?:^|\s)\(?[a-z0-9]\)\s|:\s+\S|\s-\s"
     r"|,\s*(?:and|but|while|however|although|so)\b"
 )
 # Spellings of words _INSURED_WORDS counts that it misses: "out of pocket" with spaces or U+2010,
-# "co pay(s|ments)" with a space or U+2010, "co‐insurance" with U+2010.
+# "co pay(s|ments)" with a space or U+2010, and "coinsurance" hyphenated with U+2010.
 _INSURED_WORD_VARIANTS = re.compile(
-    r"\bout[\s\-‐]+of[\s\-‐]+pocket\b|\bco[\s‐]pay\w*|\bco‐insurance\b"
+    r"\bout[\s\-\u2010]+of[\s\-\u2010]+pocket\b|\bco[\s\u2010]pay\w*|\bco\u2010insurance\b"
+)
+# A PDF line-end hyphen with a space on one or both sides, between letters: "co- payments",
+# "co -pays", "deduct- ibles", "insur- ance", "in- sured", "coin- surance".
+_HYPHEN_SPLIT = re.compile(r"(?<=[a-z])(?:\s+[\-\u2010]\s*|[\-\u2010]\s+)(?=[a-z])")
+# Insured patients named as helped in coverage words: "with or without (health) coverage",
+# "regardless of coverage (status)", "whether or not they have (health) coverage", "including
+# those with a health plan".
+_COVERAGE_HELPED = re.compile(
+    r"\bwith or without (?:health )?coverage\b"
+    r"|\bregardless of (?:insurance|coverage)(?: status)?\b"
+    r"|\bwhether or not (?:they|you|the patient) (?:has|have) (?:health )?(?:insurance|coverage)\b"
+    r"|\bincluding (?:those|patients) with (?:a health plan|commercial coverage|insurance)\b"
 )
 
 
@@ -793,14 +815,21 @@ def _insured_only_in_agb_cap_clause(text: str) -> bool:
     rest = text
     for match in reversed(spans):
         rest = rest[: match.start()] + " " + rest[match.end() :]
-    return _INSURED_WORDS.search(rest) is None and _INSURED_WORD_VARIANTS.search(rest) is None
+    # What is left names insured patients, as written or once PDF hyphen splits are undone.
+    joined = _HYPHEN_SPLIT.sub("", rest)
+    return not any(
+        pattern.search(part)
+        for pattern in (_INSURED_WORDS, _INSURED_WORD_VARIANTS, _COVERAGE_HELPED)
+        for part in (rest, joined)
+    )
 
 
 def agb_cap_clause_problem(quote: str, value: bool) -> str | None:
     """PRICE_CAP_REASON when a true insured_patients_covered stands only on the comparison group
     of a one-clause AGB cap in other words ("the amount we generally bill patients having
-    insurance coverage"), or None. A false value is the false branch's call."""
-    if not value or "\n" in quote:
+    insurance coverage"), or None. A false value is the false branch's call. A raw newline or tab
+    marks a list, which normalize() flattens, so the rule steps aside."""
+    if not value or "\n" in quote or "\t" in quote:
         return None
     text = normalize(quote)
     if _INSURED_WORDS.search(text) is None:

@@ -853,6 +853,15 @@ _AGB_CAP_PARAPHRASES = [
     OWENSBORO_AGB_CAP + "   ",
     "Patients between 200.5% and 400% of the FPG will not be responsible for paying more than the "
     "amount we generally bill insured patients.",
+    # The comparison forms: "greater than", "higher than", "in excess of", "limit of".
+    "Charges to eligible patients will be no greater than the amount we generally bill insured "
+    "patients.",
+    "Charges to eligible patients will be no higher than the amount we generally bill insured "
+    "patients.",
+    "Charges to eligible patients will not be in excess of the amount we generally bill insured "
+    "patients.",
+    "Eligible patients' charges are subject to a limit of the amount we generally bill insured "
+    "patients.",
 ]
 
 
@@ -1052,6 +1061,61 @@ _AGB_CAP_KEPT = [
     "patients having insurance coverage.",
     "Financial assistance discounts never leave the patient owing more than AGB for insured "
     "patients.",
+    # The task 1 review. A tab list and one-character list markers are clause boundaries.
+    "Who may apply\tUninsured patients\tPatients whose health plan pays part of the bill\t"
+    "Approved patients receive care discounted to the amount we generally bill insured patients",
+    "Eligible patients include (a) uninsured patients (b) patients whose health plan leaves a "
+    "balance (c) all of whom receive care discounted to the amount we generally bill insured "
+    "patients.",
+    "Eligible patients include 1) uninsured patients 2) patients whose health plan leaves a "
+    "balance 3) all of whom receive care discounted to the amount we generally bill insured "
+    "patients.",
+    "Eligible patients include (1) uninsured patients (2) patients whose health plan leaves a "
+    "balance (3) all of whom receive care discounted to the amount we generally bill insured "
+    "patients.",
+    # Insured words split by a PDF line-end hyphen.
+    "Patients who cannot afford their co- payments may qualify for care discounted to the amount "
+    "we generally bill insured patients.",
+    "Patients who cannot afford their co -pays may qualify for care discounted to the amount we "
+    "generally bill insured patients.",
+    "Patients who cannot afford a co- pay may qualify for care discounted to the amount we "
+    "generally bill insured patients.",
+    "Patients who cannot afford their deduct- ibles may qualify for care discounted to the amount "
+    "we generally bill insured patients.",
+    "Patients whose insur- ance leaves a balance qualify for care discounted to the amount we "
+    "generally bill insured patients.",
+    "Patients who are in- sured and cannot pay their balance qualify for care discounted to the "
+    "amount we generally bill insured patients.",
+    "Patients who cannot afford their coin- surance may qualify for care discounted to the amount "
+    "we generally bill insured patients.",
+    # "limited income" and "for more information" are no comparison.
+    "Patients with limited income may have financial assistance applied to the amounts we "
+    "generally bill patients with insurance once their claims have been processed.",
+    "For more information about the amounts we generally bill insured patients, call Patient "
+    "Financial Services.",
+    # Insured patients named as helped in coverage words (S5 among them).
+    "Patients with or without coverage who qualify receive care discounted to the amount we "
+    "generally bill insured patients.",
+    "Patients with or without health coverage who qualify will not be personally responsible for "
+    "paying more than the amount we generally bill patients having insurance coverage.",
+    "Regardless of coverage, qualifying patients receive care discounted to the amount we "
+    "generally bill insured patients.",
+    "Regardless of coverage status, qualifying patients are never responsible for paying more "
+    "than the amount we generally bill patients with insurance.",
+    "Regardless of insurance status, qualifying patients receive care discounted to the amount "
+    "we generally bill insured patients.",
+    "Every FAP-eligible patient, whether or not they have health coverage, will receive care "
+    "discounted to the amount the hospital generally bills patients with insurance.",
+    "Whether or not you have coverage, you will not be personally responsible for paying more "
+    "than the amount we generally bill patients having insurance coverage.",
+    "Whether or not the patient has health coverage, charges are limited to the amount we "
+    "generally bill insured patients.",
+    "All eligible patients, including those with a health plan, receive care discounted to the "
+    "amount we generally bill insured patients.",
+    "All eligible patients, including patients with commercial coverage, receive care discounted "
+    "to the amount we generally bill insured patients.",
+    "All eligible patients, including patients with insurance, receive care discounted to the "
+    "amount we generally bill insured patients.",
 ]
 
 
@@ -1063,10 +1127,32 @@ def test_agb_cap_in_other_words_keeps_insured_named_elsewhere(quote):
     assert insured_field_problem(quote, True) is None
 
 
+# List glyphs, written as escapes so none can vanish: the bullets, the middle dot, the Symbol
+# font's Private Use Area bullets (U+F0B7 in 256 stored documents, U+F0A7, U+F0FC, U+F0D8,
+# U+F076), the check mark, the white circle, the pointer, the diamond and the bullet operator.
+_LIST_GLYPHS = [
+    "\u2022", "\u25cf", "\u25aa", "\u25e6", "\u25a0", "\u27a2", "\u00b7", "\uf0b7", "\uf0a7",
+    "\uf0fc", "\uf0d8", "\uf076", "\u2713", "\u25cb", "\u25ba", "\u2756", "\u2219",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("glyph", _LIST_GLYPHS, ids=[f"U+{ord(g):04X}" for g in _LIST_GLYPHS])
+def test_agb_cap_in_other_words_keeps_a_glyph_list(glyph):
+    from waive.atlas.verify import agb_cap_clause_problem, insured_field_problem
+
+    quote = (
+        f"{glyph} Uninsured patients {glyph} Patients whose insurer has denied the claim {glyph} "
+        "Care is discounted to the amount we generally bill insured patients"
+    )
+    assert agb_cap_clause_problem(quote, True) is None
+    assert insured_field_problem(quote, True) is None
+
+
 @pytest.mark.parametrize(
     "joint",
-    [". ", "; ", " || ", " • ", " ● ", " ▪ ", " ◦ ", " ■ ", " ➢ ", " · ", ": ", " - ", "\n",
-     ", and ", ", but ", ", while ", ", however ", ", although ", ", so "],
+    [". ", "; ", " || ", *(f" {glyph} " for glyph in _LIST_GLYPHS), ": ", " - ", "\n", "\t",
+     " (a) ", " 1) ", " (1) ", ", and ", ", but ", ", while ", ", however ", ", although ",
+     ", so "],
 )  # fmt: skip
 def test_agb_cap_in_other_words_steps_aside_at_a_clause_boundary(joint):
     from waive.atlas.verify import agb_cap_clause_problem, insured_field_problem
