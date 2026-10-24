@@ -3938,6 +3938,1071 @@ def test_tiers_split_by_service(quote, expected):
     assert tiers_split_by_service(quote) is expected
 
 
+# --- a discount table with a column for each size of bill (audit 2, table structure) -------------
+# Columbus Community Hospital (521338, WI) published 70/60/57/57, the "$ 1 - 1000" column of a
+# table whose discount depends on both the income band and the size of the bill. Henry Mayo
+# Newhall's grid (050624) stays the owner's call from 7.17, and Madison Valley's horizontal scale
+# (271329) goes to the upheld findings: neither of their rules is ported. Passages of stored
+# documents are copied from the atlas by a script, characters outside ASCII as escapes.
+
+# fap-28b5f633119f7434: Prairie Ridge Health's Community Care Program, cited by Columbus
+# Community Hospital (521338), around item 4's sliding scale.
+PRAIRIE_RIDGE_POLICY = (
+    "3. Patients whose family income exceeds 400% of the FPL may be eligible to receive \n"
+    "discounted rates on a case-by-case basis based on their specific circumstances, such as\n"
+    "\n"
+    "Community Care Program - Page 6 of 8 \n"
+    " \n"
+    "catastrophic illness or medical indigence, at the discretion of PRH; however the \n"
+    "discounted rates shall not be greater than the amounts generally billed to (received by \n"
+    "PRH for) patients covered by Medicare, Medicaid and all private health insurers. \n"
+    "4. The sliding scale used, and the discount percentages, is as follows: \n"
+    " \n"
+    "Income as Discount Discount Discount Discount \n"
+    "Percent of Federal   Amount Over Amount Over Amount Over \n"
+    "Poverty Guidelines $ 1 \u2013 1000 $ 1001 \u2013 3500 $ 3501 \u2013 10,000 $ 10,000+ \n"
+    "400% or greater 0% 0% 0% 0% \n"
+    "351% - 400% 57% 57% 65% 100% \n"
+    "301% - 350% 57% 60% 80% 100% \n"
+    "251% - 300% 60% 70% 90% 100% \n"
+    "201% - 250% 70% 85% 95% 100% \n"
+    "200% or Less 100% 100% 100% 100% \n"
+    " \n"
+    "Communication of the Community Care Program to Patients and Within the Community  "
+)
+
+# fap-2fee6b2401ab6f51: Madison Valley Medical Center's (271329) policy, around its scale.
+MADISON_VALLEY_POLICY = (
+    "FPG income level. FPG guidelines are updated in February of each year.\n"
+    "\n"
+    "Eligibility for financial assistance is determined by the most recently published Federal Poverty \n"
+    "Guidelines (FPG). 2023 FPG are listed below. \n"
+    " \n"
+    "Discount Amount 100% 90% 80% 70%  60% 50% 40% 30% 20% \n"
+    " % of FPG 100% 115% 125% 135% 138% 150% 175% 185% 200% 250% \n"
+    "Family Size           \n"
+    "1  14,580   16,767   18,225   19,683   20,120   21,870   25,515   26,973   29,160   36,450  "
+)
+
+# fap-72005f2f88880818: Henry Mayo Newhall's (050624) policy, around Appendix C's grid.
+HENRY_MAYO_POLICY = (
+    "Departmental Policy & Procedure \n"
+    "\n"
+    "Page 22 of 24 \n"
+    "\n"
+    "# Financial Assistance Program     \n"
+    "\n"
+    "> For current policy refer to Policy Management System\n"
+    "> Official copy at https://henrymayo.policytech.com\n"
+    "> (Department Owner: Patient Financial Services ) (Reference # 9154 )\n"
+    "\n"
+    "APPENDIX C \n"
+    "\n"
+    "SLIDING SCALE FINANCIAL ASSISTANCE \n"
+    "\n"
+    "Income / Net Asset \n"
+    "\n"
+    "Levels Discount from Total Charges \n"
+    "\n"
+    "<\n"
+    "\n"
+    "$1,000 \n"
+    "\n"
+    "$1,000 -\n"
+    "\n"
+    "$2,500 \n"
+    "\n"
+    "$2,501 -\n"
+    "\n"
+    "$5,000 \n"
+    "\n"
+    "$5,001 -\n"
+    "\n"
+    "$10,000 \n"
+    "\n"
+    "$10,001 -\n"
+    "\n"
+    "$25,000 \n"
+    "\n"
+    "$25,001 -\n"
+    "\n"
+    "$50,000 \n"
+    "\n"
+    "$50,001 -\n"
+    "\n"
+    "$100,000 >$100,000 \n"
+    "\n"
+    "0 - 200% FPL Net assets: \n"
+    "\n"
+    "<$100,000 \n"
+    "\n"
+    "$100,000 -$150,000 \n"
+    "\n"
+    "$150,001 - 250,000 \n"
+    "\n"
+    "100% 100% 100% 100% 100% 100% 100% 100% \n"
+    "\n"
+    "85% 85% 85% 85% 100% 100% 100% 100% \n"
+    "\n"
+    "75% 75% 75% 75% 75% 100% 100% 100% \n"
+    "\n"
+    "201 - 400% FPL Net \n"
+    "\n"
+    "assets: \n"
+    "\n"
+    "<$100,000 \n"
+    "\n"
+    "$100,000 -$150,000 \n"
+    "\n"
+    "$150,001 - 250,000 \n"
+    "\n"
+    "75% 75% 75% 100% 100% 100% 100% 100% \n"
+    "\n"
+    "75% 75% 75% 75% 75% 75% 75% 75% \n"
+    "\n"
+    "50% 50% 50% 50% 50% 50% 50% 50% \n"
+    "\n"
+    "NOTE: The AGB is the maximum amount that can be collected from patients that qualify for financial "
+)
+
+# fap-939ee2e8cfd7d868: Cameron Regional Medical Center's (260057) policy, around its table.
+CAMERON_POLICY = (
+    "ineligible for any discount. \n"
+    " \n"
+    "3. Available Discounts.  Using the information provided by the individual as well as \n"
+    "information obtained from a credit reporting agency (if available), the Patient \n"
+    "Accounts Department shall make an initial determination of  the percentage \n"
+    "discount available on the balance owing by the individual ( the amount the \n"
+    "individual is actual responsible for paying, i.e., self-pay, co-insurance, deductible) \n"
+    "based on the following chart: \n"
+    "Available Discount \n"
+    "Income Level Account Balance \n"
+    "    0 \u2013 100% of FPL <$1,000 $1,001 - $2,500 $2,501 - $5,000 $5,001-$10,000 $10,001 - $25,000 $25,001 - $50,000  >$50,000 \n"
+    "101 \u2013 150% of FPL 60% 65% 70% 75% 80% 85% 90% \n"
+    "151 \u2013 200% of FPL 50% 55% 60% 65% 70% 75% 80% \n"
+    "201 \u2013 250% of FPL 40% 45% 50% 55% 60% 65% 70% \n"
+    "251 \u2013 300% of FPL 30% 35% 40% 45% 50% 55% 60% \n"
+    " \n"
+    "The Administrator/CEO may approve a higher percentage discount for an \n"
+    "individual based on documentation of individual or family net worth ( e.g., "
+)
+
+# fap-c373295e7f0050d0: Tomah Health's (521320) policy, around its table.
+TOMAH_POLICY = (
+    "10 $63,480.00  $63,480.00  $126,960.00  $190,440.00  $253,920.00  \n"
+    "**FOR FAMILIES OVER 10 MEMBERS, ADD $5,380.00 FOR EACH ADDITIONAL MEMBER** \n"
+    " \n"
+    "Table II  Income Level \n"
+    " \n"
+    "Income Level Under \n"
+    "$1,000 \n"
+    "$1,000 - $2,500 $2,500 - $5,000 $5,000 - \n"
+    "$10,000 \n"
+    "Over $10,000 \n"
+    "      \n"
+    "0 \u2013 100% of FPL 100% 100% 100% 100% 100% \n"
+    "101% to 200% of FPL 40% 50% 60% 70% 80% \n"
+    "201% to 300% of FPL 42% 42% 42% 50% 60% \n"
+    "301% to 400% of FPL 42% 42% 42% 42% 42%\n"
+    "\n"
+    "Tomah Health will make a determination of whether Financial Assistance will be awarded with 10 "
+)
+
+# fap-b95c0699bae1032f: MedStar Health's policy (MedStar Franklin Square, 210015), around its table.
+MEDSTAR_FRANKLIN_SQUARE_POLICY = (
+    "District of Columbia, and northern Virginia residents, regardless of immigration  status.. \n"
+    " \n"
+    "5.2 Basis for Calculating Amounts Charged to Patients: Free Care or Reduced -Cost Care Sliding Scale Levels: \n"
+    " \n"
+    " Financial Assistance Level \n"
+    "Free / Reduced-Cost Care \n"
+    " \n"
+    "Adjusted Percentage of \n"
+    "Poverty Level \n"
+    " \n"
+    "HSCRC-Regulated \n"
+    "Services \n"
+    "Washington Hospitals, \n"
+    "Hospital-Based Physician \n"
+    "Practices, and non-HSCRC \n"
+    "Regulated Services \n"
+    "0% to 200% 100% 100% \n"
+    "201% to 250% 75% % 80% \n"
+    "251% to 300% 60% 60% \n"
+    "301% to 350%  40% \n"
+    "351% to 400%  20% \n"
+    "   \n"
+    " \n"
+    "5.3 MedStar Health Hospitals and Hospital-Based Physician Practices will comply with IRS 501(r) "
+)
+
+# web-2f59dd85b236789e: Mercy's financial-assistance page (Mercy Hospital Kingfisher, 371313).
+MERCY_KINGFISHER_PAGE = (
+    "Family Size\n"
+    "1\n"
+    "2\n"
+    "3\n"
+    "4\n"
+    "5\n"
+    "6\n"
+    "7\n"
+    "8\n"
+    "9\n"
+    "10\n"
+    "Level\n"
+    "% of Poverty Level\n"
+    "Hospital Discount\n"
+    "Physician Discount\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "I\n"
+    "0 - 200%\n"
+    "100%\n"
+    "100%\n"
+    "$0 - $31,920\n"
+    "$0 - $43,280\n"
+    "$0- $54,640\n"
+    "$0 - $66,000\n"
+    "$0 - $77,360\n"
+    "$0 - $88,720\n"
+    "$0 - $100,080\n"
+    "$0 - $111,440\n"
+    "$0 - $122,800\n"
+    "$0 - $134,160\n"
+    "II\n"
+    "201% - 300%\n"
+    "80%\n"
+    "70%\n"
+    "$31,921-$47,880\n"
+    "$43,281-$64,920\n"
+    "$54,641- $81,960\n"
+    "$66,001-$99,000\n"
+    "$77,361-$116,040\n"
+    "$88,721-$133,080\n"
+    "$100,081-$150,120\n"
+    "$111,441-$167,160\n"
+    "$122,801-$184,200\n"
+    "$134,161-$201,240\n"
+    "For family units with more than 10 persons, add $5,680 to household income range for each additional person. *Effective 02.01.2026"
+)
+
+# fap-5a96573db187a58f: Madelia Health's (241323) policy, around its sliding fee schedule.
+MADELIA_POLICY = (
+    "Services (HHS). Eligibility determinations shall be based on the guidelines in effect on the date a \n"
+    "completed Financial Assistance application is received unless otherwise required by applicable \n"
+    "law. \n"
+    " \n"
+    "Sliding Fee Discount Schedule \n"
+    "Household Income \n"
+    "(% of Federal \n"
+    "Poverty Guidelines) \n"
+    "Financial Assistance Patient Responsibility \n"
+    "Up to 200% FPG 100% Discount 0% \n"
+    "201%\u2013250% FPG 80% Discount 20% \n"
+    "251%\u2013300% FPG 60% Discount 40% \n"
+    "301%\u2013350% FPG 40% Discount 60% \n"
+    "351%\u2013400% FPG 20% Discount 80% \n"
+    "Above 400% FPG Case-by-Case Financial Hardship Review Determined by Review\n"
+    "\n"
+    "Attachment B: Providers That Operate Within Madelia Health "
+)
+
+# Columbus Community Hospital (521338, WI), stored quote (v2, published), fap-28b5f633119f7434.
+PRAIRIE_RIDGE_TABLE = (
+    "Income as Discount Discount Discount Discount \nPercent of Federal   Amount Over Amount Over "
+    "Amount Over \nPoverty Guidelines $ 1 – 1000 $ 1001 – 3500 $ 3501 – 10,000 $ 10,000+ \n"
+    "400% or greater 0% 0% 0% 0% \n351% - 400% 57% 57% 65% 100% \n301% - 350% 57% 60% 80% 100% \n"
+    "251% - 300% 60% 70% 90% 100% \n201% - 250% 70% 85% 95% 100% \n200% or Less 100% 100% 100% 100%"
+)
+PRAIRIE_RIDGE_BANDS = [
+    ("200", "250", 70),
+    ("250", "300", 60),
+    ("300", "350", 57),
+    ("350", "400", 57),
+]
+# Madison Valley Medical Center (271329, MT), stored quote, source fap-2fee6b2401ab6f51.
+MADISON_VALLEY_ROWS = (
+    "Discount Amount\n100% 90% 80% 70%  60% 50% 40% 30% 20%\n % of FPG\n"
+    "100% 115% 125% 135% 138% 150% 175% 185% 200% 250%"
+)
+# Henry Mayo Newhall (050624, CA), stored quote (v1-v3), fap-72005f2f88880818.
+HENRY_MAYO_GRID = (
+    "0 - 200% FPL Net assets: \n<$100,000\n$100,000 -$150,000\n$150,001 - 250,000\n"
+    "100% 100% 100% 100% 100% 100% 100% 100%\n85% 85% 85% 85% 100% 100% 100% 100%\n"
+    "75% 75% 75% 75% 75% 100% 100% 100%\n\n201 - 400% FPL Net \nassets: \n<$100,000\n"
+    "$100,000 -$150,000\n$150,001 - 250,000\n75% 75% 75% 100% 100% 100% 100% 100%\n"
+    "75% 75% 75% 75% 75% 75% 75% 75%\n50% 50% 50% 50% 50% 50% 50% 50%"
+)
+
+
+def balance_tiers(*bands):
+    return tiers_of(bands)
+
+
+def test_balance_tables_flagged_quotes_are_in_their_documents():
+    assert quote_found(PRAIRIE_RIDGE_TABLE, PRAIRIE_RIDGE_POLICY)
+    assert quote_found(MADISON_VALLEY_ROWS, MADISON_VALLEY_POLICY)
+    assert quote_found(HENRY_MAYO_GRID, HENRY_MAYO_POLICY)
+
+
+def test_balance_columns_reason_fits_the_notes_and_holds_the_sheet():
+    from waive.atlas.verify import BALANCE_COLUMNS_REASON, HOLDING_REASONS
+    from waive.cli import NOTES_CHARS
+
+    assert BALANCE_COLUMNS_REASON == (
+        "the table gives each income band a different discount for each size of bill"
+    )
+    assert len(BALANCE_COLUMNS_REASON) < 100
+    assert len(f"eligibility.discount_tiers: {BALANCE_COLUMNS_REASON}") <= NOTES_CHARS
+    # Without its tiers 521338 would publish "free care to 200%" alone and tell a family of 4 at
+    # $90,000 it is not eligible, where the table gives it 60-100%: the patient-share precedent.
+    assert BALANCE_COLUMNS_REASON in HOLDING_REASONS
+
+
+def test_balance_tables_port_neither_the_grid_nor_the_misaligned_rows():
+    from waive.atlas import verify
+
+    # The grid rule (Henry Mayo, 050624) stays the owner's call, and the misaligned-rows rule
+    # (Madison Valley, 271329) was judged unsafe: a merged cell reads exactly like its error.
+    assert not hasattr(verify, "tiers_split_by_balance_grid")
+    assert not hasattr(verify, "horizontal_rows_misaligned")
+    assert not hasattr(verify, "MISALIGNED_ROWS_REASON")
+
+
+def test_balance_tables_leave_madison_valley_to_the_upheld_findings():
+    # 271329 is a re-cite of its packet (fap-3a2aa9c4bdd7e054), not a rule: this rule reads no
+    # horizontal rows, so neither the stored left pairing nor the auditors' reading fires.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    stored = balance_tiers(
+        ("100", "115", 90), ("115", "125", 80), ("125", "135", 70), ("135", "138", 60),
+        ("138", "150", 50), ("150", "175", 40), ("175", "185", 30), ("185", "200", 20),
+        ("200", "250", 20),
+    )  # fmt: skip
+    auditors = balance_tiers(
+        ("100", "115", 90), ("115", "125", 80), ("125", "135", 70), ("138", "150", 60),
+        ("150", "175", 50), ("175", "185", 40), ("185", "200", 30), ("200", "250", 20),
+    )  # fmt: skip
+    assert not tiers_split_by_balance(MADISON_VALLEY_ROWS, stored, MADISON_VALLEY_POLICY)
+    assert not tiers_split_by_balance(MADISON_VALLEY_ROWS, auditors, MADISON_VALLEY_POLICY)
+
+
+def test_balance_tables_reject_prairie_ridges_first_column():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    tiers = balance_tiers(*PRAIRIE_RIDGE_BANDS)
+    assert tiers_split_by_balance(PRAIRIE_RIDGE_TABLE, tiers)
+    assert tiers_split_by_balance(PRAIRIE_RIDGE_TABLE, tiers, PRAIRIE_RIDGE_POLICY)
+
+
+def test_balance_tables_read_prairie_ridges_structure():
+    from waive.atlas.verify import dollar_columns, row_cells
+
+    text = normalize(PRAIRIE_RIDGE_TABLE)
+    tiers = balance_tiers(*PRAIRIE_RIDGE_BANDS)
+    assert dollar_columns(text) == 4
+    assert row_cells(text, tiers[0]) == [Decimal(n) for n in (70, 85, 95, 100)]
+    assert row_cells(text, tiers[3]) == [Decimal(n) for n in (57, 57, 65, 100)]
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        (70, 60, 57, 57),  # $ 1 - 1000 (stored)
+        (85, 70, 60, 57),  # $ 1001 - 3500
+        (95, 90, 80, 65),  # $ 3501 - 10,000
+    ],
+)
+def test_balance_tables_reject_any_one_column_of_prairie_ridge(column):
+    # One percentage per band holds one column only, whichever it is. (The "$ 10,000+" column is
+    # 100% in every band, which the schema cannot store as tiers: discount_percent is at most 99.)
+    from waive.atlas.verify import tiers_split_by_balance
+
+    bands = (("200", "250"), ("250", "300"), ("300", "350"), ("350", "400"))
+    tiers = balance_tiers(*[(low, high, d) for (low, high), d in zip(bands, column, strict=True)])
+    assert tiers_split_by_balance(PRAIRIE_RIDGE_TABLE, tiers)
+
+
+def test_balance_tables_quote_of_the_rows_only_reads_the_header_from_the_document():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    rows = "351% - 400% 57% 57% 65% 100% \n301% - 350% 57% 60% 80% 100%"
+    tiers = balance_tiers(("300", "350", 57), ("350", "400", 57))
+    assert not tiers_split_by_balance(rows, tiers)
+    # The rows follow "400% or greater 0% 0% 0% 0%", not the header, so the look-back finds none
+    # (accepted miss: a quote of the rows alone that starts below the table's first row).
+    assert not tiers_split_by_balance(rows, tiers, PRAIRIE_RIDGE_POLICY)
+    whole = (
+        "Poverty Guidelines $ 1 – 1000 $ 1001 – 3500 $ 3501 – 10,000 $ 10,000+ \n400% or greater"
+    )
+    assert tiers_split_by_balance(whole + " 0% 0% 0% 0% \n" + rows, tiers, PRAIRIE_RIDGE_POLICY)
+
+
+def test_balance_tables_prairie_ridge_draft_of_joined_rows_is_an_accepted_miss():
+    # 521338 v1 (draft, superseded by v2), stored quote: three rows joined from spans.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = "201% - 250% 70% 85% 95% 100% || 251% - 300% 60% 70% 90% 100% || 301% - 350% 57% 60% 80% 100%"
+    tiers = balance_tiers(*PRAIRIE_RIDGE_BANDS)
+    assert not tiers_split_by_balance(quote, tiers, PRAIRIE_RIDGE_POLICY)
+
+
+def test_balance_tables_reject_camerons_draft_first_column():
+    # Cameron Regional (260057, MO) v1 draft, stored quote: the rows only; the header
+    # "Account Balance <$1,000 ... >$50,000" is in the document right before the quote.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "101 – 150% of FPL 60% 65% 70% 75% 80% 85% 90% 151 – 200% of FPL 50% 55% 60% 65% 70% 75% "
+        "80% 201 – 250% of FPL 40% 45% 50% 55% 60% 65% 70% 251 – 300% of FPL 30% 35% 40% 45% 50% "
+        "55% 60%"
+    )
+    tiers = balance_tiers(
+        ("100", "150", 60), ("150", "200", 50), ("200", "250", 40), ("250", "300", 30)
+    )
+    assert quote_found(quote, CAMERON_POLICY)
+    assert not tiers_split_by_balance(quote, tiers)
+    assert tiers_split_by_balance(quote, tiers, CAMERON_POLICY)
+
+
+def test_balance_tables_not_yet_quoted_by_a_sheet():
+    # Cameron Regional (260057, MO) and Tomah Health (521320, WI) store no tiers today; a
+    # rebuild that stores one column of either table is caught.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    cameron = (
+        "Available Discount \nIncome Level Account Balance \n    0 – 100% of FPL <$1,000 $1,001 - "
+        "$2,500 $2,501 - $5,000 $5,001-$10,000 $10,001 - $25,000 $25,001 - $50,000  >$50,000 \n"
+        "101 – 150% of FPL 60% 65% 70% 75% 80% 85% 90% \n151 – 200% of FPL 50% 55% 60% 65% 70% 75% 80%"
+    )
+    assert quote_found(cameron, CAMERON_POLICY)
+    assert tiers_split_by_balance(cameron, balance_tiers(("100", "150", 60), ("150", "200", 50)))
+    tomah = (
+        "Income Level Under \n$1,000 \n$1,000 - $2,500 $2,500 - $5,000 $5,000 - \n$10,000 \nOver $10,000 \n"
+        "      \n0 – 100% of FPL 100% 100% 100% 100% 100% \n101% to 200% of FPL 40% 50% 60% 70% 80% \n"
+        "201% to 300% of FPL 42% 42% 42% 50% 60% \n301% to 400% of FPL 42% 42% 42% 42% 42%"
+    )
+    assert quote_found(tomah, TOMAH_POLICY)
+    assert tiers_split_by_balance(
+        tomah, balance_tiers(("100", "200", 40), ("200", "300", 42), ("300", "400", 42))
+    )
+
+
+# Tomah's 301-400% row is 42% whatever the bill: a tier for that band alone is right.
+TOMAH_AGREEING_ROW = (
+    "Income Level Under $1,000 $1,000 - $2,500 $2,500 - $5,000 $5,000 - $10,000 Over $10,000 "
+    "0 – 100% of FPL 100% 100% 100% 100% 100% 301% to 400% of FPL 42% 42% 42% 42% 42%"
+)
+
+
+def test_balance_tables_keep_a_band_whose_columns_all_agree():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(TOMAH_AGREEING_ROW, balance_tiers(("300", "400", 42)))
+
+
+def test_balance_tables_leave_henry_mayos_grid_to_the_owner():
+    # The grid's eight bill-size columns sit in the document just before the quote, but each
+    # band holds three net-asset sub-rows of eight: only the grid rule, which is not ported,
+    # would reject its flat 75% for 201-400%.
+    from waive.atlas.verify import dollar_columns, tiers_split_by_balance
+
+    tiers = balance_tiers(("200", "400", 75))
+    assert dollar_columns(normalize(HENRY_MAYO_GRID), HENRY_MAYO_POLICY) == 8
+    assert not tiers_split_by_balance(HENRY_MAYO_GRID, tiers, HENRY_MAYO_POLICY)
+    assert not tiers_split_by_balance(HENRY_MAYO_GRID, tiers)
+
+
+def test_balance_tables_keep_medstars_regulated_columns():
+    # MedStar (210015, MD), stored quote: two columns by kind of service, no dollar header (R10).
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "Financial Assistance Level\nFree / Reduced-Cost Care\n\nAdjusted Percentage of\nPoverty Level"
+        "\n\nHSCRC-Regulated\nServices\nWashington Hospitals,\nHospital-Based Physician\nPractices, and "
+        "non-HSCRC\nRegulated Services\n0% to 200%\n100%\n100%\n201% to 250%\n75%\n%\n80%\n251% to "
+        "300%\n60%\n60%\n301% to 350%\n  40%\n\n351% to 400%\n  20%"
+    )
+    tiers = balance_tiers(
+        ("200", "250", 75), ("250", "300", 60), ("300", "350", 40), ("350", "400", 20)
+    )
+    assert quote_found(quote, MEDSTAR_FRANKLIN_SQUARE_POLICY)
+    assert not tiers_split_by_balance(quote, tiers, MEDSTAR_FRANKLIN_SQUARE_POLICY)
+
+
+def test_balance_tables_keep_mercys_income_dollars_inside_the_rows():
+    # Mercy (371313, OK), stored quote: hospital and physician columns, then income by family
+    # size in dollars inside each row. No dollar header sits above a row.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "I\n0 - 200%\n100%\n100%\n$0 - $31,920\n$0 - $43,280\n$0- $54,640\n$0 - $66,000\n$0 - $77,360\n"
+        "$0 - $88,720\n$0 - $100,080\n$0 - $111,440\n$0 - $122,800\n$0 - $134,160\nII\n201% - 300%\n80%\n"
+        "70%\n$31,921-$47,880\n$43,281-$64,920\n$54,641- $81,960\n$66,001-$99,000\n$77,361-$116,040\n"
+        "$88,721-$133,080\n$100,081-$150,120\n$111,441-$167,160\n$122,801-$184,200\n$134,161-$201,240"
+    )
+    assert quote_found(quote, MERCY_KINGFISHER_PAGE)
+    assert not tiers_split_by_balance(
+        quote, balance_tiers(("200", "300", 80)), MERCY_KINGFISHER_PAGE
+    )
+
+
+def test_balance_tables_keep_a_discount_and_patient_share_column():
+    # Madelia Health (241323, MN), stored quote: a discount column and the patient's share beside it.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "Sliding Fee Discount Schedule\nHousehold Income (% of Federal Poverty Guidelines)\nFinancial "
+        "Assistance Patient Responsibility\nUp to 200% FPG 100% Discount 0%\n201%–250% FPG 80% "
+        "Discount 20%\n251%–300% FPG 60% Discount 40%\n301%–350% FPG 40% Discount 60%\n"
+        "351%–400% FPG 20% Discount 80%"
+    )
+    tiers = balance_tiers(
+        ("200", "250", 80), ("250", "300", 60), ("300", "350", 40), ("350", "400", 20)
+    )
+    assert quote_found(quote, MADELIA_POLICY)
+    assert not tiers_split_by_balance(quote, tiers, MADELIA_POLICY)
+
+
+def test_balance_tables_keep_income_dollars_by_family_size():
+    # Lawrence County (141344, IL), stored quote: income dollars by family size under the bands.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "<138% 139-200% 250% 300% 350% 375-400%\n1 $21,597.00 $28,952.00 $39,125.00 $46,950.00 "
+        "$54,775.00 $58,687.00 $62,600.00\n2 $29,187.00 $39,127.00 $52,875.00 $63,450.00 $74,025.00 "
+        "$79,312.00 $84,600.00\nLCMH Financial Assistance %\n100% 90% 80% 70% 60% 58%"
+    )
+    tiers = balance_tiers(("138", "200", 90), ("200", "250", 80), ("250", "300", 70))
+    assert not tiers_split_by_balance(quote, tiers)
+
+
+def test_balance_tables_keep_dollar_amounts_in_prose():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "Patients with a balance over $500 and income from 201% to 300% of the FPL receive a 50% "
+        "discount; balances under $500 receive a 25% discount."
+    )
+    assert not tiers_split_by_balance(quote, balance_tiers(("200", "300", 50)))
+
+
+def test_balance_tables_keep_a_family_size_header_over_bands():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "Family Size 1 2 3 4 Annual Income $15,650 $21,150 $26,650 $32,150 "
+        "201% - 300% 75% 301% - 400% 50%"
+    )
+    assert not tiers_split_by_balance(quote, balance_tiers(("200", "300", 75), ("300", "400", 50)))
+
+
+# The first skeptic's false positives: correct fields the diagnosis's first draft rejected. An
+# income table with two dollar columns (100% and 200% FPL by family size) in the document.
+BALANCE_INCOME_2COL = (
+    "Federal Poverty Guidelines Family Size 100% FPL 200% FPL 1 $15,650 $31,300 2 $21,150 $42,300 "
+    "3 $26,650 $53,300 4 $32,150 $64,300 5 $37,650 $75,300 6 $43,150 $86,300 7 $48,650 $97,300 "
+    "8 $54,150 $108,300 "
+)
+
+BALANCE_SKEPTIC_FALSE_POSITIVES = [
+    pytest.param(
+        "% FPL Discount Patient Pays 0% - 200% 100% 0% 201% - 250% 80% 20% 251% - 300% 60% 40% 301% - 400% 40% 60%",
+        BALANCE_INCOME_2COL + "Sliding Scale: % FPL Discount Patient Pays 0% - 200% 100% 0% 201% - 250% 80% 20% "
+        "251% - 300% 60% 40% 301% - 400% 40% 60% Applications are",
+        [("200", "250", 80), ("250", "300", 60), ("300", "400", 40)],
+        id="E1-income-table-before-discount-patient-pays",
+    ),
+    pytest.param(
+        "Hospital Physician 0% - 200% 100% 100% 201% - 300% 75% 50% 301% - 400% 50% 25%",
+        BALANCE_INCOME_2COL + "Discount Hospital Physician 0% - 200% 100% 100% 201% - 300% 75% 50% 301% - 400% 50% 25% Applications",
+        [("200", "300", 75), ("300", "400", 50)],
+        id="E2-income-table-before-hospital-physician",
+    ),
+    pytest.param(
+        "FPL Discount Patient Responsibility Individual Family of Four 0% - 200% 100% 0% $0 - $31,300 $0 - $64,300 "
+        "201% - 250% 75% 25% $31,301 - $39,125 $64,301 - $80,375 251% - 300% 50% 50% $39,126 - $46,950 $80,376 - $96,450",
+        None,
+        [("200", "250", 75), ("250", "300", 50)],
+        id="E3-two-income-ranges-ending-each-row",
+    ),
+    pytest.param(
+        "Income Level Discount Amount Owed Income From Income To 0% - 200% 100% 0% $0 $64,300 201% - 250% 75% 25% $64,301 $80,375 "
+        "251% - 300% 50% 50% $80,376 $96,450",
+        None,
+        [("200", "250", 75), ("250", "300", 50)],
+        id="E4-income-from-to-cells",
+    ),
+    pytest.param(
+        "FPL Hospital Discount Clinic Discount Hospital Minimum Clinic Nominal Fee 0% - 100% 100% 100% $0 $0 101% - 150% 80% 75% $25 $20 "
+        "151% - 200% 60% 50% $50 $30",
+        None,
+        [("100", "150", 80), ("150", "200", 60)],
+        id="E5-fees-ending-each-row",
+    ),
+    pytest.param(
+        "deductibles above $1,500 $3,000 || 201% - 300% 75% 50% 301% - 400% 50% 25%",
+        None,
+        [("200", "300", 75), ("300", "400", 50)],
+        id="E9-span-join-puts-dollars-before-the-rows",
+    ),
+    pytest.param(
+        "Standard Discount Prompt Pay 201% - 250% 75% 80% 251% - 300% 50% 55%",
+        BALANCE_INCOME_2COL + "Standard Discount Prompt Pay 201% - 250% 75% 80% 251% - 300% 50% 55% Applications",
+        [("200", "250", 75), ("250", "300", 50)],
+        id="E11-income-table-before-standard-prompt-pay",
+    ),
+    pytest.param(
+        "Hospital Physician 201% - 300% 75% 50% 301% - 400% 50% 25% Patients above 400% of FPL may receive a 10% discount or 20%",
+        BALANCE_INCOME_2COL + "Hospital Physician 201% - 300% 75% 50% 301% - 400% 50% 25% Patients above 400% of FPL "
+        "may receive a 10% discount or 20% ",
+        [("200", "300", 75), ("300", "400", 50)],
+        id="E15-income-table-before-hospital-physician-with-prose",
+    ),
+    pytest.param(
+        "0% - 200% 100% 100% 100% $31,300 $42,300 $53,300 201% - 300% 75% 60% 50% $46,950 $63,450 $79,950 "
+        "301% - 400% 50% 40% 25% $62,600 $84,600 $106,600",
+        None,
+        [("200", "300", 75), ("300", "400", 50)],
+        id="E17-three-incomes-ending-each-row-over-three-columns",
+    ),
+    pytest.param(
+        "Prompt Pay Discount Balance $1 - $999 $1,000 and over 30% 50% Sliding Scale Hospital Physician "
+        "201% - 300% 75% 50% 301% - 400% 50% 25%",
+        None,
+        [("200", "300", 75), ("300", "400", 50)],
+        id="N1-prompt-pay-by-balance-before-hospital-physician",
+    ),
+    pytest.param(
+        "Family of 4 income $64,301 - $80,375 $80,376 - $96,450 201% - 250% 75% 25% 251% - 300% 50% 50%",
+        None,
+        [("200", "250", 75), ("250", "300", 50)],
+        id="N3-family-of-4-income-header-over-discount-patient-pays",
+    ),
+    pytest.param(
+        "Patient balances considered: $1 - $499 $500 and over Hospital Physician 201% - 300% 75% 50% 301% - 400% 50% 25%",
+        None,
+        [("200", "300", 75), ("300", "400", 50)],
+        id="R3b-balance-line-then-column-labels",
+    ),
+    pytest.param(
+        "Copay $0 $0 0% to 200% 100% 100% 201% to 250% 75% 80%",
+        None,
+        [("200", "250", 75)],
+        id="R5-copay-pair-before-two-columns",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "document", "bands"), BALANCE_SKEPTIC_FALSE_POSITIVES)
+def test_balance_tables_keep_the_first_skeptics_false_positives(quote, document, bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands), document)
+
+
+BALANCE_FLAT_TABLES = [
+    pytest.param(
+        "Account balance under $1,000 $1,000 and over 0% - 200% 100% 100% 201% - 300% 50% 50% 301% - 400% 25% 25% "
+        "over 400% 0% 0% amounts generally billed apply (AGB 38%)",
+        [("200", "300", 50), ("300", "400", 25)],
+        id="G1-flat-two-column-table-with-a-trailing-note",
+    ),
+    pytest.param(
+        "Balance under $1,000 $1,000 - $5,000 over $5,000 201% - 300% 50% 50% 50% 301% - 400% 25% 25% 25% "
+        "400% or greater 0% 0% prompt pay discount 50%",
+        [("200", "300", 50), ("300", "400", 25)],
+        id="G2-flat-three-column-table-with-a-prompt-pay-note",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "bands"), BALANCE_FLAT_TABLES)
+def test_balance_tables_keep_a_flat_table_with_trailing_percentages(quote, bands):
+    # The header is a real bill-size header, but every row agrees across the columns.
+    from waive.atlas.verify import dollar_columns, tiers_split_by_balance
+
+    assert dollar_columns(normalize(quote)) >= 2
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands))
+
+
+# The first skeptic's other correct wordings, which no version rejects: pinned so a later change
+# does not start rejecting them.
+BALANCE_OTHER_CORRECT_WORDINGS = [
+    pytest.param(
+        "Income as % of FPL Balance $1 - $1,000 $1,001 - $5,000 $5,001+ 201% - 250% 75% 75% 75% 251% - 300% 50% 50% 50%",
+        None, [("200", "250", 75), ("250", "300", 50)], id="E6-balance-columns-that-agree",
+    ),
+    pytest.param(
+        "Household Size 1 2 3 4 200% FPL $31,300 $42,300 $53,300 $64,300 201% - 250% 75% 251% - 300% 50% 301% - 400% 25%",
+        None, [("200", "250", 75), ("250", "300", 50), ("300", "400", 25)], id="E7-family-size-income-header",
+    ),
+    pytest.param(
+        "Patients with balances of $500 $1,000 or more may apply. Uninsured Underinsured 201% - 300% 75% 50% 301% - 400% 50% 25%",
+        None, [("200", "300", 75), ("300", "400", 50)], id="E8-prose-dollars-then-two-columns",
+    ),
+    pytest.param(
+        "0% - 200% 100% 0% $0 - $64,300 201% - 250% 75% 25% $64,301 - $80,375 251% - 300% 50% 50% $80,376 - $96,450",
+        None, [("200", "250", 75), ("250", "300", 50)], id="E12-one-income-range-per-row",
+    ),
+    pytest.param(
+        "% FPL 0% - 200% 201% - 250% 251% - 300% Family of 4 $0 - $64,300 $64,301 - $80,375 $80,376 - $96,450 Discount 100% 75% 50%",
+        None, [("200", "250", 75), ("250", "300", 50)], id="E13-horizontal-table-with-an-income-row",
+    ),
+    pytest.param(
+        "Annual income 100% FPL 200% FPL 8 $54,150 $108,300 201% - 300% 75% 351% - 400% 20% patients above 400% may receive 10% off.",
+        None, [("200", "300", 75), ("350", "400", 20)], id="E14-income-thresholds-then-single-column",
+    ),
+    pytest.param(
+        "Annual income for a family of 4 $0 - $64,300 $64,301 - $80,375 $80,376 - $96,450 0% - 200% 100% 201% - 250% 75% 251% - 300% 50%",
+        None, [("200", "250", 75), ("250", "300", 50)], id="N2-family-of-4-ranges-over-single-discounts",
+    ),
+    pytest.param(
+        "under $1,000 $1,000 - $2,500 $2,500 - $5,000 over $5,000 301% to 400% of fpl 42% 42% 42% 42%",
+        None, [("300", "400", 42)], id="N4-band-whose-columns-agree",
+    ),
+    pytest.param(
+        "Assets $0 - $10,000 $10,001 - $25,000 over $25,000 0% - 200% 100% 75% 50% 201% - 300% 50% 50% 50%",
+        None, [("200", "300", 50)], id="N6-asset-header-band-that-agrees",
+    ),
+    pytest.param(
+        "Income (1 person) $0 - $15,650 $15,651 - $23,475 $23,476 - $31,300 0-100% 101-150% 151-200% Discount 100% 75% 50%",
+        None, [("100", "150", 75), ("150", "200", 50)], id="R1-income-ranges-over-a-horizontal-table",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "document", "bands"), BALANCE_OTHER_CORRECT_WORDINGS)
+def test_balance_tables_keep_other_correct_wordings(quote, document, bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands), document)
+
+
+# The first skeptic's correct readings of horizontal tables (the misaligned-rows rule's false
+# positives): with that rule not ported, nothing here rejects them.
+BALANCE_HORIZONTAL_TABLES = [
+    pytest.param("% of FPL 0-100% 101-138% 139-200% 201-250% 251-300% Discount Apply for Medicaid 100% 75% 50%",
+                 [("200", "250", 75), ("250", "300", 50)], id="H1"),
+    pytest.param("Poverty Guideline 0-100% 101-138% 139-200% 201-250% 251-300% 301-400% Adjustment Medicaid "
+                 "Presumptive Charity 60% 40% 20%",
+                 [("200", "250", 60), ("250", "300", 40), ("300", "400", 20)], id="H9"),
+    pytest.param("FPL 100% 200% 250% 300% 350% 400% Assistance Full Charity 80% 60% 40% 20%",
+                 [("200", "250", 80), ("250", "300", 60), ("300", "350", 40), ("350", "400", 20)], id="H10"),
+    pytest.param("FPL 100% 133% 150% 200% 250% 300% Discount Medicaid 90% 75% 50% 25%",
+                 [("133", "150", 90), ("150", "200", 75), ("200", "250", 50), ("250", "300", 25)], id="H15"),
+    pytest.param("Poverty Level 0-100% 101-138% 139-250% 251-300% 301-400% Discount Medicaid Free 50% 30% 10%",
+                 [("250", "300", 30), ("300", "400", 10)], id="H16"),
+    pytest.param("Hospital FPL 0-200% 201-250% 251-300% 301-400% Discount 100% 75% 50% 25% Clinic FPL 0-100% "
+                 "101-150% 151-200% 201-250% 251-300% 301-400% Sliding Fee Discount 100% 75% 50% 25% Nominal fee $20 $40",
+                 [("200", "250", 75), ("250", "300", 50), ("300", "400", 25)], id="H17"),
+    pytest.param("Poverty Level 0-100% 101-138% 139-250% 251-300% 301-400% Medicaid Free Discount 50% 30% 10%",
+                 [("250", "300", 30), ("300", "400", 10)], id="H18"),
+    pytest.param("FPL 100% 150% 200% 250% 300% 350% Discount 100% 75% 50% 25%",
+                 [("100", "150", 75), ("150", "200", 50), ("200", "250", 25), ("250", "300", 25)], id="H19"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "bands"), BALANCE_HORIZONTAL_TABLES)
+def test_balance_tables_keep_horizontal_table_readings(quote, bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands))
+
+
+# The first skeptic's true positives: one column of a bill-size table, still rejected.
+BALANCE_TRUE_POSITIVES = [
+    pytest.param(
+        "Income as Percent of Federal Poverty Guidelines $ 1 – 1000 $ 1001 – 3500 $ 3501 – 10,000 $ 10,000+ "
+        "351% - 400% 57% 57% 65% 100% 301% - 350% 57% 60% 80% 100%",
+        [("300", "350", 80), ("350", "400", 65)], id="E16-third-column-stored",
+    ),
+    pytest.param(
+        "FPL Charges less than $1,000 $1,000 or more 201% - 300% 50% 75% 301% - 400% 25% 50%",
+        [("200", "300", 50), ("300", "400", 25)], id="E18-less-than-or-more-heads",
+    ),
+    pytest.param(
+        "Charges $0 - $4,999 $5,000+ 201% - 250% 75% 80% 251% - 300% 50% 60%",
+        [("200", "250", 75), ("250", "300", 50)], id="N7-charges-header",
+    ),
+    pytest.param(
+        "Out-of-pocket balance $0 - $999 $1,000 - $4,999 $5,000+ 201% - 300% 40% 60% 80% 301% - 400% 20% 40% 60%",
+        [("200", "300", 40), ("300", "400", 20)], id="R4-out-of-pocket-balance",
+    ),
+    pytest.param(
+        "Balance $0.00 to $999.99 $1,000.00 and above 201% - 300% 50% 75% 301% - 400% 25% 50%",
+        [("200", "300", 50), ("300", "400", 25)], id="R6-heads-with-to-and-cents",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "bands"), BALANCE_TRUE_POSITIVES)
+def test_balance_tables_reject_one_column_of_a_bill_size_table(quote, bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert tiers_split_by_balance(quote, balance_tiers(*bands))
+
+
+@pytest.mark.parametrize(
+    ("quote", "document", "bands"),
+    [
+        pytest.param(
+            "Income Assets under $10,000 $10,000 - $50,000 over $50,000 201% - 250% 75% 50% 25% 251% - 300% 50% 25% 0%",
+            None, [("200", "250", 75), ("250", "300", 50)], id="E10-asset-grid-from-10000 (D keeps 'size of bill' true)",
+        ),
+        pytest.param(
+            "Balance up to $1,000 up to $5,000 over $5,000 201% - 300% 50% 60% 75%",
+            None, [("200", "300", 50)], id="N5-cumulative-up-to-heads (B)",
+        ),
+        pytest.param(
+            "351% - 400% 57% 57% 65% 100% 301% - 350% 57% 60% 80% 100%",
+            "Poverty Guidelines $ 1 - 1000 $ 1001 - 3500 $ 3501 - 10,000 $ 10,000+ 400% or greater 0% 0% 0% 0% "
+            "351% - 400% 57% 57% 65% 100% 301% - 350% 57% 60% 80% 100% end",
+            [("300", "350", 57), ("350", "400", 57)], id="N8-rows-only-quote-below-a-non-header-row",
+        ),
+    ],
+)  # fmt: skip
+def test_balance_tables_accepted_misses(quote, document, bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands), document)
+
+
+def test_balance_tables_a_bare_balance_line_over_the_rows_still_fires():
+    # R3, accepted over-reach: a bare balance line directly over the rows, which any reader would
+    # take as the table's header.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = "Patient balances considered: $1 - $499 $500 and over 201% - 300% 75% 50% 301% - 400% 50% 25%"
+    assert tiers_split_by_balance(quote, balance_tiers(("200", "300", 75), ("300", "400", 50)))
+
+
+@pytest.mark.parametrize(
+    ("header", "tiles"),
+    [
+        ("$ 1 - 1000 $ 1001 - 3500 $ 3501 - 10,000 $ 10,000+", True),  # Prairie Ridge
+        ("<$1,000 $1,001 - $2,500 $2,501 - $5,000 >$50,000", True),  # Cameron (shortened)
+        ("under $1,000 $1,000 - $2,500 $2,500 - $5,000 over $10,000", True),  # shared endpoints
+        ("$54,150 $108,300", False),  # B: bare amounts are never heads
+        ("$1,000 $5,000 and over", False),  # B: a bare first head
+        ("$1 - $999 <$5,000", False),  # B: open-low only first
+        ("$10,000+ $1 - $999", False),  # B: open-high only last
+        ("$1 - $1,000 $500 - $2,000", False),  # B: overlapping heads
+        ("$1,000 - $500 $1,001+", False),  # B: a range must rise
+        ("$0 - $31,300 $0 - $64,300", False),  # B: family-size ranges both from $0
+        ("$1,001 - $5,000 $5,001+", False),  # D: first head above $1,000
+        ("<$1,500 $1,500+", False),  # D: open-low head above $1,000
+        ("$10,000 - $50,000 over $50,000", False),  # D: an asset grid from $10,000
+        ("$64,301 - $80,375 $80,376 - $96,450", False),  # D: family-of-4 income bands
+        ("<$1,000 $1,000+", True),  # D: exactly $1,000 counts
+        ("$0 - $31,300 $31,301 - $62,600", False),  # D2: a first range ending above $10,000
+        ("$1 - $10,000 $10,001+", True),  # D2: a first range ending at exactly $10,000 counts
+    ],
+)
+def test_balance_heads_tile(header, tiles):
+    from waive.atlas.verify import heads_tile
+
+    assert heads_tile(normalize(header)) is tiles
+
+
+def test_balance_a_dollar_runs_after_the_first_row_with_cells_are_not_a_header():
+    # A: the income ranges that end row 1 sit right before row 2's label.
+    from waive.atlas.verify import dollar_columns, tiers_split_by_balance
+
+    quote = "0% - 100% 100% 100% $0 - $999 $1,000+ 101% - 200% 75% 50%"
+    assert dollar_columns(normalize(quote)) == 0
+    assert not tiers_split_by_balance(quote, balance_tiers(("100", "200", 75)))
+
+
+def test_balance_c_a_bare_percentage_is_not_a_row_label():
+    # C: "$1 - $999 $1,000 and over 30% 50%" is a prompt-pay line, not the scale's header.
+    from waive.atlas.verify import dollar_columns
+
+    quote = "Balance $1 - $999 $1,000 and over 30% 50% Sliding Scale Hospital Physician 201% - 300% 75% 50%"
+    assert dollar_columns(normalize(quote)) == 0
+
+
+def test_balance_c_each_label_form_is_matched_on_its_own():
+    # "$1,000 and over 0% - 200%": the header still ends right before the band label.
+    from waive.atlas.verify import dollar_columns, tiers_split_by_balance
+
+    quote = "Account balance under $1,000 $1,000 and over 0% - 200% 100% 100% 201% - 300% 50% 75%"
+    assert dollar_columns(normalize(quote)) == 2
+    assert tiers_split_by_balance(quote, balance_tiers(("200", "300", 50)))
+
+
+def test_balance_c_look_back_only_when_the_quote_starts_at_a_row_label():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    rows = "201% - 300% 50% 75% 301% - 400% 25% 50%"
+    doc = "Charges under $1,000 $1,000 and over " + rows + " end"
+    tiers = balance_tiers(("200", "300", 50), ("300", "400", 25))
+    assert tiers_split_by_balance(rows, tiers, doc)
+    heads = "Hospital Physician " + rows
+    assert not tiers_split_by_balance(
+        heads, tiers, "Charges under $1,000 $1,000 and over " + heads + " end"
+    )
+
+
+def test_balance_f_no_words_between_the_header_and_the_label():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    tiers = balance_tiers(("200", "300", 50), ("300", "400", 25))
+    assert tiers_split_by_balance("Charges under $1,000 $1,000 and over 201% - 300% 50% 75%", tiers)
+    assert not tiers_split_by_balance(
+        "Charges under $1,000 $1,000 and over Hospital Physician 201% - 300% 50% 75%", tiers
+    )
+
+
+@pytest.mark.parametrize("bands", [[], [("200", "300", 50)]])
+def test_balance_tables_degenerate_inputs(bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance("no table here at all", balance_tiers(*bands))
+    assert not tiers_split_by_balance("", balance_tiers(*bands), "")
+
+
+# Income written as $0-based ranges for each family size, and a two-column scale.
+BALANCE_INCOME_RANGES = "Family Size 0-100% FPL 101-200% FPL 1 $0 - $15,650 $15,651 - $31,300 8 $0 - $54,150 $54,151 - $108,300 "
+BALANCE_SCALE = "0% - 200% 100% 100% 201% - 300% 75% 50% 301% - 400% 50% 25%"
+
+
+def test_balance_tables_keep_income_ranges_with_the_scales_heading_between():
+    # The scale's own heading and column heads sit between the income table and the rows.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    doc = BALANCE_INCOME_RANGES + "Discount Schedule Hospital Physician " + BALANCE_SCALE + " end"
+    tiers = balance_tiers(("200", "300", 75), ("300", "400", 50))
+    assert not tiers_split_by_balance(BALANCE_SCALE, tiers, doc)
+
+
+# --- the second skeptic's narrowings: G (the header sits over a row with cells of its own), H
+# (the stored percentage is one of its own row's cells), D2 (a first range ends at or below
+# $10,000). Each wording below is a correct field the first narrowing still rejected.
+
+
+def test_balance_tables_keep_income_ranges_right_before_the_rows():
+    # D2: the last family's two $0-based income ranges sit right before a two-column scale, with
+    # no heading or column heads between. The first narrowing read them as a bill-size header
+    # (the reviser's residual); "$0 - $54,150" ends above $10,000, so it is no bill size.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    tiers = balance_tiers(("200", "300", 75), ("300", "400", 50))
+    assert not tiers_split_by_balance(
+        BALANCE_SCALE, tiers, BALANCE_INCOME_RANGES + BALANCE_SCALE + " end"
+    )
+    assert not tiers_split_by_balance(BALANCE_INCOME_RANGES + BALANCE_SCALE, tiers)
+
+
+def test_balance_tables_keep_tiling_income_ranges_for_two_family_sizes():
+    # D2 (R2, contrived): income ranges for 1 and 2 persons that tile from $0 by accident, over
+    # a two-column scale. The first range ends at $15,650, above any bill-size head.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "Income 1 person 2 persons $0 - $15,650 $15,651 - $21,150 0% - 100% 100% 100% 101% - 200% 75% 50% "
+        "201% - 300% 50% 25%"
+    )
+    assert not tiers_split_by_balance(quote, balance_tiers(("100", "200", 75), ("200", "300", 50)))
+
+
+# A free/discounted-care income grid (8 family sizes, ranges from $0), and a hospital|physician
+# scale.
+BALANCE_FAMILY_GRID = (
+    "Annual Household Income Family Size Free Care Discounted Care 1 $0 - $31,300 $31,301 - $62,600 "
+    "2 $0 - $42,300 $42,301 - $84,600 3 $0 - $53,300 $53,301 - $106,600 4 $0 - $64,300 $64,301 - $128,600 "
+    "5 $0 - $75,300 $75,301 - $150,600 6 $0 - $86,300 $86,301 - $172,600 7 $0 - $97,300 $97,301 - $194,600 "
+    "8 $0 - $108,300 $108,301 - $216,600 "
+)
+BALANCE_TWO_COLUMN_ROWS = (
+    "0% - 200% 100% 100% 201% - 250% 80% 60% 251% - 300% 60% 40% 301% - 400% 40% 20%"
+)
+
+BALANCE_SECOND_SKEPTIC_KEPT = [
+    pytest.param(
+        "Household Income (Family of 4) % of FPL Discount $0 - $64,300 $64,301 - $80,375 $80,376 - $96,450 $96,451 - $128,600 "
+        "0% - 200% 201% - 250% 251% - 300% 301% - 400% 100% 75% 50% 25%",
+        None, [("200", "250", 75), ("250", "300", 50), ("300", "400", 25)],
+        id="X1-G-D2-column-major-table-income-fpl-discount",
+    ),
+    pytest.param(
+        "Income (Family of 4) % FPL Hospital Physician $0 - $64,300 $64,301 - $80,375 $80,376 - $96,450 0% - 200% 201% - 250% 251% - 300% "
+        "100% 75% 50% 100% 50% 25%",
+        None, [("200", "250", 75), ("250", "300", 50)],
+        id="X3-G-D2-column-major-table-income-fpl-hospital-physician",
+    ),
+    pytest.param(
+        "$0 - $15,650 $15,651 - $31,300 $31,301 - $39,125 $39,126 - $46,950 0% - 100% 101% - 200% 201% - 250% 251% - 300% 100% 100% 60% 40% "
+        "Annual income (1 person) Income as % of FPL Discount",
+        None, [("200", "250", 60), ("250", "300", 40)],
+        id="X4-G-D2-horizontal-table-with-its-row-labels-after-the-cells",
+    ),
+    pytest.param(
+        BALANCE_TWO_COLUMN_ROWS,
+        BALANCE_FAMILY_GRID + BALANCE_TWO_COLUMN_ROWS + " Applications are available at registration.",
+        [("200", "250", 80), ("250", "300", 60), ("300", "400", 40)],
+        id="X5-D2-income-grid-right-before-the-rows-quoted-alone",
+    ),
+    pytest.param(
+        "Insured patients (balance after insurance) $1 - $999 $1,000 - $4,999 $5,000+ 201% - 250% 50% 60% 70% 251% - 300% 30% 40% 50% "
+        "Uninsured patients Income as % of FPL Discount 201% - 250% 80% 251% - 300% 60%",
+        None, [("200", "250", 80), ("250", "300", 60)],
+        id="X8-H-uninsured-tiers-after-an-insured-table-by-balance",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "document", "bands"), BALANCE_SECOND_SKEPTIC_KEPT)
+def test_balance_tables_keep_the_second_skeptics_wordings(quote, document, bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands), document)
+
+
+@pytest.mark.parametrize(
+    ("quote", "bands"),
+    [
+        pytest.param(
+            "Monthly Household Income (Family of 4) % of FPL Discount $0 - $5,358 $5,359 - $6,698 $6,699 - $8,038 $8,039 - $10,717 "
+            "0% - 200% 201% - 250% 251% - 300% 301% - 400% 100% 75% 50% 25%",
+            [("200", "250", 75), ("250", "300", 50), ("300", "400", 25)],
+            id="X1-monthly-income",
+        ),
+        pytest.param(
+            "$0 - $1,304 $1,305 - $2,608 $2,609 - $3,260 $3,261 - $3,912 0% - 100% 101% - 200% 201% - 250% 251% - 300% 100% 100% 60% 40% "
+            "Monthly income (1 person) Income as % of FPL Discount",
+            [("200", "250", 60), ("250", "300", 40)],
+            id="X4-monthly-income",
+        ),
+    ],
+)  # fmt: skip
+def test_balance_g_a_header_over_a_band_row_is_another_row_of_that_table(quote, bands):
+    # G alone: X1 and X4 with monthly incomes, whose first range ends below $10,000. The income
+    # ranges sit right before a band label that has no cells of its own before the next label: a
+    # table extracted column by column, or a horizontal one, not a header over a row.
+    from waive.atlas.verify import dollar_columns, tiers_split_by_balance
+
+    assert dollar_columns(normalize(quote)) == 0
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands))
+
+
+def test_balance_h_the_insured_tables_own_column_is_still_rejected():
+    # H: the same quote as X8, with the insured table's first column stored: the stored
+    # percentages are cells of their own rows, so the tiers are one column of a bill-size table.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = BALANCE_SECOND_SKEPTIC_KEPT[4].values[0]
+    assert tiers_split_by_balance(quote, balance_tiers(("200", "250", 50), ("250", "300", 30)))
+
+
 _MISREAD_TIER_SHEETS = [
     ("HARDSHIP_TIER_REASON", CECIL_HARDSHIP, [(400, 450, 40), (450, 500, 35)], "MD",
      CECIL_HARDSHIP),
@@ -3950,6 +5015,8 @@ _MISREAD_TIER_SHEETS = [
     ("TIERS_SPLIT_REASON", TUFTS_SERVICE_TABLE, [(150, 300, 30)], "MA", TUFTS_SERVICE_TABLE),
     ("TIERS_SPLIT_REASON", BERKSHIRE_SERVICE_TABLE, [(0, 400, "46.07")], "MA",
      BERKSHIRE_SERVICE_TABLE),
+    ("BALANCE_COLUMNS_REASON", PRAIRIE_RIDGE_TABLE, PRAIRIE_RIDGE_BANDS, "WI",
+     PRAIRIE_RIDGE_POLICY),
 ]  # fmt: skip
 
 
@@ -3973,6 +5040,7 @@ _TIER_SHEETS_READ_RIGHT = [
     (DARTMOUTH_INSURED_TIERS, DARTMOUTH_BANDS, "NH", DARTMOUTH_AWARDS),
     (UVM_AWARDS, [(250, 400, 40)], "VT", UVM_AWARDS),
     (GRANDVIEW_SPANS, [(250, 300, 95), (300, 350, 89), (350, 400, 84)], "CO", GRANDVIEW_SPANS),
+    (TOMAH_AGREEING_ROW, [(300, 400, 42)], "WI", TOMAH_AGREEING_ROW),
 ]  # fmt: skip
 
 
@@ -3981,6 +5049,17 @@ def test_verify_sheet_keeps_a_discount_table_read_right(quote, bands, state, doc
     docs = {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + "\n" + document + "\n"}
     report = verify_sheet(with_tiers_in(quote, bands, state), docs)
     assert not [r for r in report.rejected if r[0] == "eligibility.discount_tiers"]
+
+
+def test_verify_sheet_holds_columbus_communitys_bill_size_table():
+    # 521338's table is rejected for its bill-size columns and for nothing else, so no earlier
+    # tiers reason drops it without holding the sheet.
+    from waive.atlas.verify import BALANCE_COLUMNS_REASON, HOLDING_REASONS
+
+    docs = {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + "\n" + PRAIRIE_RIDGE_POLICY + "\n"}
+    report = verify_sheet(with_tiers_in(PRAIRIE_RIDGE_TABLE, PRAIRIE_RIDGE_BANDS, "WI"), docs)
+    assert report.rejected == [("eligibility.discount_tiers", BALANCE_COLUMNS_REASON)]
+    assert BALANCE_COLUMNS_REASON in HOLDING_REASONS
 
 
 # Novant Health (340085, 340158, 340190, 340195): uninsured patients get a 100% adjustment up to
@@ -4797,6 +5876,7 @@ def test_the_set_aside_reasons_fit_the_withdraw_table():
 
 def test_holding_reasons():
     from waive.atlas.verify import (
+        BALANCE_COLUMNS_REASON,
         CEILING_FREE_BAND_REASON,
         HOLDING_REASONS,
         OTHER_STATE_FACILITY_REASON,
@@ -4809,6 +5889,7 @@ def test_holding_reasons():
         CEILING_FREE_BAND_REASON,
         OTHER_STATE_FACILITY_REASON,
         WEB_LIMIT_CONTRADICTED_REASON,
+        BALANCE_COLUMNS_REASON,
     )
     assert CEILING_FREE_BAND_REASON == "quote states the free-care band, not the ceiling"
     assert OTHER_STATE_FACILITY_REASON == (
