@@ -3819,6 +3819,26 @@ def test_policy_contradicts_web_limit_keeps_cape_fear_valley():
     assert not policy_contradicts_web_limit(Decimal("200"), CAPE_FEAR_PAGE_ID, docs)
 
 
+@pytest.mark.xfail(strict=True, reason="residual hold the skeptic accepted (C20)")
+def test_policy_contradicts_web_limit_holds_a_right_page_beside_a_county_band():
+    # The skeptic's residual C20 (constructed): the policy's only sentence that is read is a county
+    # residents' "100% assistance" to 400%, the page's own discount top, while its general free
+    # band ("owe nothing") is not read. The right page's 200 is held for the admin, never
+    # rewritten; the shape is not in the corpus. Strict, so a change in reach shows.
+    from waive.atlas.verify import policy_contradicts_web_limit
+
+    page = (
+        "Free care up to 200% of the federal poverty level; discounts up to 400% of the federal "
+        "poverty level."
+    )
+    policy = (
+        "Patients at or below 200% of the FPL owe nothing. Residents of Daviess County at or below "
+        "400% of the FPL are eligible for 100% assistance."
+    )
+    docs = {OWENSBORO_FAQ_ID: page, OWENSBORO_POLICY_ID: policy}
+    assert not policy_contradicts_web_limit(Decimal("200"), OWENSBORO_FAQ_ID, docs)
+
+
 def with_web_free_limit(value, quote, listed):
     """with_free_limit quoted from the Owensboro FAQ, with the FAQ and the `listed` source ids among
     the sheet's sources."""
