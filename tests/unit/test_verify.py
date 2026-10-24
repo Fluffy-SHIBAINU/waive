@@ -1467,7 +1467,7 @@ THEDACARE_APPENDIX_B = (
     "2. Appendix B- National Health Service Corp (NHSC)\n1. ThedaCare only reviews household size "
     "and income for Primary Care\nand Behavioral Health services at the following ThedaCare "
     "facilities in accordance with this\nPolicy. ... Rural\nfacilities include:\n3. TC Physicians - "
-    "Eastridge TC Physicians - Berlin Family Practice\nTC Physicians - Wild Rose\n4. NHSC certified "
+    "Eastridge TC Physicians - Berlin Family Practice\n... TC Physicians - Wild Rose\n4. NHSC certified "
     'Clinics: "Asset testing is not required for financial assistance for NHSC\nfacilities. Patients '
     "will not be denied based on ability to qualify for or participation in\ngovernment programs "
     'such as Medicaid"\n\n3. Appendix C- 2026 AGB CALCULATION'
@@ -2011,6 +2011,51 @@ def test_assets_left_out_for_an_income_band_skips_a_band_under_a_scope_heading(h
         asset_clause(ASSET_GENERAL, True, heading + " It is reviewed yearly." + band, "WA") == BAND
     )
     assert asset_clause(ASSET_GENERAL, True, "Only one form is needed." + band, "WA") == BAND
+
+
+# The review of 7.20.2 (synthetic wordings, verbatim): correct fields the reference still dropped.
+# A hospital named in another sentence of the waiver quote (K01); the NHSC sites joined to the
+# hospital's own by and/or/including (K06-K08); a band under a heading that a bullet split off into
+# the sentence before (K16, K21, K22, K34).
+# (id, value, quote, document, sheet state)
+# fmt: off
+ASSET_REVIEW_KEPT = [
+    ('K01', False, 'Grand County Hospital is a National Health Service Corps site. Asset testing is not required for financial assistance at NHSC sites.', 'Grand County Hospital is a National Health Service Corps site. Asset testing is not required for financial assistance at NHSC sites.', 'CO'),  # hospital is itself an NHSC site, named in the quote's other sentence
+    ('K06', False, 'Asset testing is not required for any patient including those seen at NHSC sites.', 'Asset testing is not required for any patient including those seen at NHSC sites.', 'WI'),  # hospital-wide, NHSC sites named as included (no comma)
+    ('K07', False, 'Assets are not considered for financial assistance at all of our locations and at NHSC sites.', 'Assets are not considered for financial assistance at all of our locations and at NHSC sites.', 'WI'),  # hospital-wide, all locations and NHSC sites
+    ('K08', False, 'Assets are not considered for financial assistance at the main campus or for NHSC sites.', 'Assets are not considered for financial assistance at the main campus or for NHSC sites.', 'WI'),  # hospital-wide, main campus or NHSC sites
+    ('K16', True, ASSET_GENERAL, ASSET_GENERAL + ' Medicaid Pending Accounts: • Assets will not be considered for patients at or below 138% of the FPL.', 'WA'),  # Medicaid-pending exemption, heading then a bullet
+    ('K21', True, ASSET_GENERAL, ASSET_GENERAL + ' Physician Practice Sliding Fee Program: • Assets will not be considered for patients at or below 200% of the FPL.', 'WA'),  # program heading then a bullet: •
+    ('K22', True, ASSET_GENERAL, ASSET_GENERAL + ' Physician Practice Sliding Fee Program: ▪ Assets will not be considered for patients at or below 200% of the FPL.', 'WA'),  # program heading then a bullet: ▪
+    ('K34', True, ASSET_GENERAL, ASSET_GENERAL + ' Emergency Department Visits: • Assets will not be considered for patients at or below 200% of the FPL.', 'WA'),  # emergency department heading then a bullet
+]
+# The controls: a clinic waiver over a bullet list, and a hospital-wide band as a bullet.
+ASSET_REVIEW_DROPPED = [
+    ('K10', False, 'Asset testing is not required for financial assistance at NHSC sites • Family Clinic North • Family Clinic South', 'Asset testing is not required for financial assistance at NHSC sites • Family Clinic North • Family Clinic South', 'WI', WAIVER),  # true clinic waiver with bullets (control: should drop)
+    ('K26', True, ASSET_GENERAL, ASSET_GENERAL + ' • Assets will not be considered for households under 300% of the federal poverty level.', 'WA', BAND),  # hospital-wide band as a • bullet (control: should drop)
+]
+# fmt: on
+
+
+@pytest.mark.parametrize("case", ASSET_REVIEW_KEPT, ids=lambda case: case[0])
+def test_asset_review_correct_wording_kept(case):
+    cid, value, quote, document, state = case
+    assert asset_clause(quote, value, document, state) is None
+
+
+@pytest.mark.parametrize("case", ASSET_REVIEW_DROPPED, ids=lambda case: case[0])
+def test_asset_review_control_still_dropped(case):
+    cid, value, quote, document, state, expected = case
+    assert asset_clause(quote, value, document, state) == expected
+
+
+@pytest.mark.xfail(strict=True, reason="an NHSC-site hospital the waiver does not name (residual)")
+def test_asset_waiver_for_clinics_only_keeps_an_unnamed_nhsc_site_hospital():
+    # K02, the accepted risk of rule.md ("risks (revised)"): a critical access hospital that is
+    # itself an NHSC site, quoted as "... not required ... for NHSC sites" without naming the
+    # hospital, still loses a possibly correct false. That costs a field, never a wrong value.
+    quote = "As an approved NHSC site, asset testing is not required for financial assistance at NHSC sites."
+    assert asset_clause(quote, False, quote, "CO") is None
 
 
 # --- every sheet the diagnosis hit (latest versions), from the stored atlas ------------------------

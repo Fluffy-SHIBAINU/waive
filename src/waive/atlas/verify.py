@@ -616,7 +616,10 @@ _NHSC_PROGRAM_OBJECT = re.compile(
     r"(?=\s*(?:[.;,:)\"\]]|$)|\s+at\b)"
 )
 _NAMES_A_HOSPITAL = re.compile(r"\bhospitals?\b|\bmedical cent(?:er|re)s?\b")
-_CLAUSE_BREAK = re.compile(r"[,;:]")
+# Between the negation and the program: a clause break, or a word that joins the program's sites
+# to others ("any patient including those seen at NHSC sites", "at all of our locations and at
+# NHSC sites", "at the main campus or for NHSC sites").
+_WAIVER_STRETCH_BREAK = re.compile(r"[,;:]|\b(?:and|or|nor|including|plus|as well as)\b")
 # What the other sentences of a waiver quote must not name: a quote that also states the
 # hospital's own rule ("Eligibility is determined by household income and family size only", "We
 # do not ask about savings") is not the waiver alone.
@@ -626,24 +629,25 @@ _ASSET_OR_ELIGIBILITY_WORDS = re.compile(
 
 
 def _nhsc_waiver_sentence(sentence: str) -> bool:
-    """Whether a normalised sentence leaves assets out for the NHSC (or MSLRP) program's sites:
-    the program follows the negation within the clause (no , ; or : between them), and no
-    hospital or medical center is named. "Assets are not considered ..., in keeping with the
-    sliding fee requirements for NHSC sites" is the hospital's own rule."""
+    """Whether a normalised sentence leaves assets out for the NHSC (or MSLRP) program's sites
+    alone: the program follows the negation within the clause, with no , ; : and/or/nor/including/
+    plus/as well as between them. "Assets are not considered ..., in keeping with the sliding fee
+    requirements for NHSC sites" is the hospital's own rule."""
     negation = _ASSET_NEGATED.search(sentence)
-    if negation is None or _NAMES_A_HOSPITAL.search(sentence):
+    if negation is None:
         return False
     program = _NHSC_PROGRAM_OBJECT.search(sentence, negation.start())
-    return program is not None and not _CLAUSE_BREAK.search(
+    return program is not None and not _WAIVER_STRETCH_BREAK.search(
         sentence[negation.end() : program.start()]
     )
 
 
 def asset_waiver_for_clinics_only(quote: str, value: bool) -> bool:
     """asset_test=False quoted from an NHSC (or MSLRP) clinic's asset waiver: of the quote's
-    sentences (every " || " span, split into sentences), one is the waiver and none of the others
-    names assets, income or eligibility. The quote is read alone, never widened into the document,
-    so a quote cut before "for NHSC facilities" stays."""
+    sentences (every " || " span, split into sentences), one is the waiver, none of the others
+    names assets, income or eligibility, and none names a hospital or medical center ("Grand
+    County Hospital is a National Health Service Corps site."). The quote is read alone, never
+    widened into the document, so a quote cut before "for NHSC facilities" stays."""
     if value:
         return False
     sentences = [
@@ -652,6 +656,8 @@ def asset_waiver_for_clinics_only(quote: str, value: bool) -> bool:
         for sentence in _ASSET_SENTENCES.split(normalize(span))
         if sentence.strip()
     ]
+    if any(_NAMES_A_HOSPITAL.search(sentence) for sentence in sentences):
+        return False
     waivers = [sentence for sentence in sentences if _nhsc_waiver_sentence(sentence)]
     others = [sentence for sentence in sentences if sentence not in waivers]
     return bool(waivers) and not any(_ASSET_OR_ELIGIBILITY_WORDS.search(other) for other in others)
@@ -732,7 +738,8 @@ _CLINIC_SCOPE = re.compile(
     r"|\bat (?:these|the following|those) (?:facilities|locations|sites|clinics)\b"
 )
 # A scope heading in the sentence before the band ("Exhibit C: Providence Centralia Hospital.",
-# "The following applies to the Community Health Center only: 1.").
+# "The following applies to the Community Health Center only: 1."), or a sentence before the band
+# that ends in ":", a heading a bullet split off ("Medicaid Pending Accounts: • Assets ...").
 _SCOPE_HEADING = re.compile(
     r"\b(?:exhibit|addendum|appendix|attachment)\b|\bappl(?:y|ies) (?:only )?to\b"
 )
@@ -779,7 +786,10 @@ def band_exemptions(text: str, state: str | None = None) -> list[str]:
             state is not None and _names_another_state(beside, state)
         ):
             continue
-        if index and _SCOPE_HEADING.search(sentences[index - 1]):
+        if index and (
+            _SCOPE_HEADING.search(sentences[index - 1])
+            or sentences[index - 1].rstrip().endswith(":")
+        ):
             continue
         found.append(sentence)
     return found
