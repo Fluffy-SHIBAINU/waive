@@ -853,12 +853,10 @@ _AGB_CAP_PARAPHRASES = [
     OWENSBORO_AGB_CAP + "   ",
     "Patients between 200.5% and 400% of the FPG will not be responsible for paying more than the "
     "amount we generally bill insured patients.",
-    # The comparison forms: "greater than", "higher than", "in excess of", "limit of".
+    # The comparison forms: "greater than", "higher than", "limit of".
     "Charges to eligible patients will be no greater than the amount we generally bill insured "
     "patients.",
     "Charges to eligible patients will be no higher than the amount we generally bill insured "
-    "patients.",
-    "Charges to eligible patients will not be in excess of the amount we generally bill insured "
     "patients.",
     "Eligible patients' charges are subject to a limit of the amount we generally bill insured "
     "patients.",
@@ -1061,6 +1059,18 @@ _AGB_CAP_KEPT = [
     "patients having insurance coverage.",
     "Financial assistance discounts never leave the patient owing more than AGB for insured "
     "patients.",
+    "Charges to eligible patients will not be in excess of the amount we generally bill insured "
+    "patients.",
+    # Bare "less", "equal" and "equivalent" are no comparison: only "less than", "equal to" and
+    # "equivalent to" are. The benchmark phrase here is what the help is applied to.
+    "Patients with income of 200% FPL or less may have financial assistance applied to the "
+    "amounts we generally bill patients with insurance once their claims have been processed.",
+    "Underinsured patients with income of 200% FPL or less receive care discounted to the amount "
+    "we generally bill insured patients.",
+    "As an equal opportunity provider, we apply financial assistance to the amounts we generally "
+    "bill patients with insurance once their claims have been processed.",
+    "Assistance of equivalent value is applied to the amounts we generally bill patients with "
+    "insurance once their claims have been processed.",
     # The task 1 review. A tab list and one-character list markers are clause boundaries.
     "Who may apply\tUninsured patients\tPatients whose health plan pays part of the bill\t"
     "Approved patients receive care discounted to the amount we generally bill insured patients",

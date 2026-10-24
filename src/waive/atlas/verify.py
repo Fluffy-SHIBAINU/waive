@@ -752,12 +752,13 @@ _AGB_BENCHMARK = re.compile(
     r" (?:to )?" + _INSURED_GROUP + r"\b"
 )
 # The words that make the benchmark a price comparison: "not more than", "charge more for ...
-# than", "cannot exceed", "in excess of", "limited to", "equal to", "discounted to". "More",
-# "greater" and "higher" count only with their "than", and "limit" only as "limited to" or
-# "limit of", so "limited income" and "for more information" are no comparison.
+# than", "cannot exceed", "limited to", "equal to", "discounted to". "More", "greater" and
+# "higher" count only with their "than", "limit" only as "limited to" or "limit of", and "less",
+# "equal" and "equivalent" only as "less than", "equal to" and "equivalent to", so "limited
+# income", "for more information", "200% or less" and "equal opportunity" are no comparison.
 _COMPARISON = re.compile(
-    r"\b(?:(?:more|greater|higher)\b[^.;]{0,80}?\bthan|in excess of|limited to|limit of|less"
-    r"|exceed\w*|equal|equivalent|discounted to|reduced to)\b"
+    r"\b(?:(?:more|greater|higher)\b[^.;]{0,80}?\bthan|limited to|limit of|less than|exceed\w*"
+    r"|equal to|equivalent to|discounted to|reduced to)\b"
 )
 # A clause boundary inside the quote: "." or ";" before more text, the " || " join, a list glyph,
 # a one-character list marker ("(a) ", "1) ", "(1) "), a colon or " - " before more text, and
