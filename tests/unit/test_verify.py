@@ -794,6 +794,307 @@ def test_insured_field_problem(quote, value, expected):
     )
 
 
+# The amounts-generally-billed cap in other words (task 7.20): Owensboro Health Muhlenberg
+# (180004) published insured_patients_covered=true from its plain language summary, whose only
+# insured patients are the group the price is measured against. _AGB_CLAUSE wants "amounts
+# generally billed" spelled out and _PRICE_CAP_CLAUSE wants "pay" or "billed" as a word, so
+# "responsible for paying more than the amount we generally bill" passed both.
+OWENSBORO_AGB_CAP = (
+    "If OH determines that you are eligible for financial assistance, you will not be personally "
+    "responsible for paying more than the amount we generally bill patients having insurance "
+    "coverage for the same care."
+)
+
+
+def test_insured_covered_from_the_agb_cap_in_other_words_is_rejected():
+    from waive.atlas.verify import PRICE_CAP_REASON, agb_cap_clause_problem, insured_field_problem
+
+    assert agb_cap_clause_problem(OWENSBORO_AGB_CAP, True) == PRICE_CAP_REASON
+    assert insured_field_problem(OWENSBORO_AGB_CAP, True) == PRICE_CAP_REASON
+    path = "eligibility.insured_patients_covered"
+    assert verdict(path, True, OWENSBORO_AGB_CAP) == PRICE_CAP_REASON
+
+
+# One-clause caps whose only insured words are the comparison group: still rejected.
+_AGB_CAP_PARAPHRASES = [
+    # Kettering Health (OH)
+    "If you are eligible for financial assistance under this policy, Kettering Health will not "
+    "charge more for your emergency or other medically necessary care than the amounts we "
+    "generally bill to individuals who have insurance for such care.",
+    # PMC
+    "PMC will not charge a patient who qualifies for financial assistance more for emergency or "
+    "other medically necessary services than the amount that PMC generally bills patients with "
+    "insurance for the same services.",
+    # JTDMH
+    "Notwithstanding the sliding scale described above, where there is an award of financial "
+    "assistance that does not cover 100% of gross charges for the service, the amounts charged "
+    "to patients eligible under this policy for discounted care will not be more than the "
+    "amount JTDMH generally bills patients having insurance for such care under Medicare "
+    "fee-for-service or private health insurers.",
+    # MUSC
+    "The amounts charged to patients eligible under this policy will not be more than the amount "
+    "MUSC Health generally bills patients having insurance under Medicare.",
+    # Cleveland Clinic: the plain language summary, and one bullet of its application, alone.
+    "If your annual family income is between 251% and 400% of the FPG, you will receive care "
+    "discounted to the amount we generally bill insured patients for such services.",
+    "If you receive financial assistance under our policy, you will not be charge more for "
+    "medically necessary services than the amount we generally bill patients having commercial "
+    "insurance.",
+    "Not more than those generally billed to individuals who have insurance covering such care.",
+    "Charges to FAP-eligible patients are limited to the amount we generally bill patients with "
+    "commercial insurance.",
+    "Eligible patients will receive a discount equal to the average generally charged to insured "
+    "patients.",
+    # The comparison word may sit inside the benchmark ("equal to that generally charged").
+    "Eligible patients are charged an amount equal to that generally charged to insured patients.",
+    "Eligible patients will be responsible for no more than the amounts generally charged by the "
+    "hospital to individuals who have health insurance coverage.",
+    # A trailing period or space and a decimal point are no clause boundary.
+    OWENSBORO_AGB_CAP + "   ",
+    "Patients between 200.5% and 400% of the FPG will not be responsible for paying more than the "
+    "amount we generally bill insured patients.",
+]
+
+
+@pytest.mark.parametrize("quote", _AGB_CAP_PARAPHRASES)
+def test_agb_cap_in_other_words_is_rejected_for_true(quote):
+    from waive.atlas.verify import PRICE_CAP_REASON, agb_cap_clause_problem, insured_field_problem
+
+    assert agb_cap_clause_problem(quote, True) == PRICE_CAP_REASON
+    assert insured_field_problem(quote, True) == PRICE_CAP_REASON
+
+
+@pytest.mark.parametrize("quote", [OWENSBORO_AGB_CAP, *_AGB_CAP_PARAPHRASES])
+def test_agb_cap_in_other_words_never_fires_on_false(quote):
+    from waive.atlas.verify import (
+        INSURED_LEFT_OUT_REASON,
+        agb_cap_clause_problem,
+        insured_field_problem,
+    )
+
+    # False is the False branch's call: these quotes leave nobody out.
+    assert agb_cap_clause_problem(quote, False) is None
+    assert insured_field_problem(quote, False) == INSURED_LEFT_OUT_REASON
+
+
+def test_agb_cap_in_other_words_leaves_false_exclusions_to_the_false_branch():
+    from waive.atlas.verify import PRICE_CAP_REASON, agb_cap_clause_problem, insured_field_problem
+
+    # A real exclusion beside the paraphrased cap still supports false.
+    excluded = (
+        "Insured patients are not eligible for financial assistance. Uninsured patients are "
+        "responsible for no more than the amount we generally bill insured patients."
+    )
+    assert agb_cap_clause_problem(excluded, False) is None
+    assert insured_field_problem(excluded, False) is None
+    # The 7.17 price cap still rejects an exclusion that sits beside a cap in its own verbs.
+    beside = (
+        "Financial assistance is available only to uninsured patients, who will not pay more than "
+        "the amount we generally bill insured patients."
+    )
+    assert agb_cap_clause_problem(beside, False) is None
+    assert insured_field_problem(beside, False) == PRICE_CAP_REASON
+
+
+# Caps the 7.17 rules already reject keep their reason.
+@pytest.mark.parametrize(
+    ("quote", "expected"),
+    [
+        ("Uninsured patients who qualify will be charged no more than the amount the hospital "
+         "generally bills insured patients.", "price cap"),
+        ("Discounted charges cannot exceed the amount we generally bill patients covered by "
+         "private insurers.", "insured"),
+        ("FAP-eligible members are charged no more than the amount we generally bill commercially "
+         "insured members.", "price cap"),
+        ("Patients whose health plan leaves a balance will not be charged more than the amount we "
+         "generally bill insured patients.", "price cap"),
+        ("Patients whose health plan leaves a balance qualify for care discounted to the amounts "
+         "generally billed to insured patients.", "agb"),
+        ("Medicare patients who qualify will not pay more than the amount the hospital generally "
+         "bills patients with commercial insurance.", "price cap"),
+        ("You will not pay more than the amount we generally bill for the same care.",
+         "price cap"),
+    ],
+)  # fmt: skip
+def test_agb_cap_in_other_words_keeps_the_717_reasons(quote, expected):
+    from waive.atlas.verify import (
+        INSURED_REASON,
+        PRICE_CAP_REASON,
+        agb_cap_clause_problem,
+        insured_field_problem,
+    )
+
+    reasons = {"agb": AGB_CAP_REASON, "insured": INSURED_REASON, "price cap": PRICE_CAP_REASON}
+    assert insured_field_problem(quote, True) == reasons[expected]
+    if expected == "insured":
+        assert agb_cap_clause_problem(quote, True) is None  # no insured word at all
+
+
+# Kept: insured patients named outside the benchmark (in words _INSURED_WORDS lists or not, or
+# past a clause boundary), a benchmark that is no comparison, and wordings the rule does not read.
+_AGB_CAP_KEPT = [
+    # 180004's own policy, the sentences a re-cite would use.
+    "This policy establishes the Financial Assistance Program that is available to Uninsured "
+    "Patients and Patients with a balance due after insurance and copays",
+    "If you are uninsured or have a balance remaining after insurance, you will generally "
+    "qualify for discounted Emergency and other Medically Necessary Care under OH's Financial "
+    "Assistance Program",
+    # Baptist Health
+    "If you are uninsured or your insurance does not allow emergency or medically necessary care "
+    "provided by a Baptist Health hospital, then you may be allowed a discount that limits your "
+    "payment responsibility to the amounts generally billed to individuals who have insurance "
+    "covering such care.",
+    # 040055 (AR)
+    "Insured patients receiving emergency or medically necessary care that is not allowed by the "
+    "patient's insurance policy may also be given a discount from gross charges that limits "
+    "payment responsibility to the amounts generally billed [AGB] by each hospital.",
+    "Insured patients will not be charged more than the amount we generally bill insured "
+    "patients for the same care.",
+    "Underinsured patients will not pay more than the amount we generally bill patients having "
+    "insurance coverage.",
+    "Eligible patients will not pay more than the amount we generally bill patients having "
+    "insurance, and insured patients may also apply for help with their deductibles.",
+    "Services that are generally billed to insured patients are eligible for financial assistance.",
+    # 301309 and 271330
+    "Insured patients will not have the AGB applied 2. The FA discount will be applied directly "
+    "to the balance",
+    "Eligible patients with insurance coverage are not personally responsible to pay more than "
+    "AGB after all payments by the health insurer have been applied.",
+    # Insured patients named as a health plan, insurer, third-party payer, Medicare, coverage or
+    # cost-sharing in another clause.
+    "Financial assistance is available to uninsured patients and to patients with a balance after "
+    "their health plan has paid. Charges to eligible patients are limited to the amount we "
+    "generally bill patients with insurance for the same care.",
+    "Financial assistance is available to uninsured patients and to patients with a balance "
+    "remaining after their insurer pays. You will not be personally responsible for paying more "
+    "than the amount we generally bill insured patients.",
+    "The Financial Assistance Program is available for patient balances remaining after payment "
+    "by any third-party payer. FAP-eligible patients receive care discounted to the amount the "
+    "hospital generally bills to patients with insurance.",
+    "Patients covered by Medicare, Medicaid or a commercial health plan who cannot pay their "
+    "remaining balance may apply; approved patients' charges will not exceed the amount we "
+    "generally bill insured patients.",
+    "Financial assistance is available to all patients regardless of their coverage status, and "
+    "an eligible patient's charges will be limited to the amount that we generally bill patients "
+    "who have health insurance.",
+    "Financial assistance is available for patient cost-sharing balances. Discounted charges will "
+    "not exceed the amount the hospital generally bills patients having insurance coverage.",
+    "OH offers financial assistance to those who have out‐of‐ pocket responsibilities "
+    "they cannot afford; you will not be personally responsible for paying more than the amount "
+    "we generally bill patients having insurance coverage.",
+    "If you have a health plan, any balance you owe after it pays is eligible, and your charges "
+    "will not exceed the amount we generally bill patients with insurance.",
+    "• uninsured patients • patients whose insurer has denied the claim • care is "
+    "discounted to the amount we generally bill insured patients",
+    # The benchmark is what the help is applied to, not a comparison.
+    "Financial assistance may be applied to the amounts we generally bill patients with insurance "
+    "once their claims have been processed.",
+    "Assistance is applied to the amount we generally bill insured patients, never more.",
+    "Regardless of income, help is applied to the amount we generally bill insured patients.",
+    # Only the comparison span is cut; an earlier benchmark keeps its insured words.
+    "Help applied to the amounts we generally bill patients with insurance is never more than the "
+    "amount we generally bill insured patients.",
+    # Other wordings that name insured patients beside the cap.
+    "Financial assistance is available to all patients regardless of insurance status || "
+    "Eligible patients will not be personally responsible for paying more than the amount we "
+    "generally bill insured patients.",
+    "Uninsured and underinsured patients may apply. Charges are limited to the amount we "
+    "generally bill patients having insurance coverage.",
+    "If you are uninsured or have a balance remaining after insurance, you will not be "
+    "responsible for paying more than the amount we generally bill patients having insurance "
+    "coverage.",
+    "Patients with high-deductible plans may qualify; charges are discounted to the amount the "
+    "hospital generally bills insured patients.",
+    "Both insured and uninsured patients may apply, and charges are limited to the amount that "
+    "PMC generally bills patients with insurance.",
+    "Assistance covers coinsurance and co-pays; you will be charged no more than the amount we "
+    "generally bill patients with insurance.",
+    "Patients who have insurance coverage and a remaining balance are eligible; their discounted "
+    "charges will not exceed those generally billed to patients who have insurance.",
+    "Eligible patients' charges are limited to the amount we generally bill patients having "
+    "insurance, but insured patients must first exhaust their benefits.",
+    "Financial assistance applies to charges that are generally billed to insured patients "
+    "after their plan pays.",
+    "Assistance is offered to those generally billed as insured patients who have a remaining "
+    "balance.",
+    "Under- insured patients may apply; charges are limited to the amount we generally bill "
+    "patients with insurance.",
+    "Charges that exceed what we generally bill insured patients are written off for patients "
+    "with a health plan.",
+    # The Cleveland Clinic application block cited whole: its bullets are clause boundaries.
+    "If you are eligible for financial assistance under our policy, you will receive free or "
+    "discounted assistance according to the following income criteria: • If your annual "
+    "family income is up to 250% of the FPG, you will receive free care, • If your annual "
+    "family income is between 251% and 400% of the FPG, you will receive care discounted to "
+    "the amount we generally bill insured patients for such services.",
+    # The second review: other list glyphs, a newline list, a colon or dash joint, ", so", and
+    # spellings of out-of-pocket and co-pay that _INSURED_WORDS misses.
+    "● Uninsured patients ● Patients whose insurer has denied the claim ● Care is discounted to "
+    "the amount we generally bill insured patients",
+    "Who may apply:\nUninsured patients\nPatients with a balance after their health plan pays\n"
+    "Approved patients receive care discounted to the amount we generally bill insured patients",
+    "Patients who cannot afford their out of pocket costs may qualify for care discounted to the "
+    "amount we generally bill insured patients.",
+    "Patients who cannot afford their co payments may qualify for care discounted to the amount "
+    "we generally bill insured patients.",
+    "Who qualifies: uninsured patients and patients whose health plan leaves a balance - care is "
+    "discounted to the amount we generally bill insured patients.",
+    "Financial assistance covers the balance left after a health plan pays, so eligible patients "
+    "are never responsible for paying more than the amount we generally bill patients with "
+    "insurance.",
+    "OH helps those who have out‐of‐ pocket responsibilities they cannot afford, who will not "
+    "be personally responsible for paying more than the amount we generally bill patients having "
+    "insurance coverage.",
+    # Not read: an OCR split, "usually bill", the acronym.
+    "you will not be personally responsible for paying more than the a mount we generally bill "
+    "patients having insurance coverage.",
+    "you will not be personally responsible for paying more than the amount we usually bill "
+    "patients having insurance coverage.",
+    "Financial assistance discounts never leave the patient owing more than AGB for insured "
+    "patients.",
+]
+
+
+@pytest.mark.parametrize("quote", _AGB_CAP_KEPT)
+def test_agb_cap_in_other_words_keeps_insured_named_elsewhere(quote):
+    from waive.atlas.verify import agb_cap_clause_problem, insured_field_problem
+
+    assert agb_cap_clause_problem(quote, True) is None
+    assert insured_field_problem(quote, True) is None
+
+
+@pytest.mark.parametrize(
+    "joint",
+    [". ", "; ", " || ", " • ", " ● ", " ▪ ", " ◦ ", " ■ ", " ➢ ", " · ", ": ", " - ", "\n",
+     ", and ", ", but ", ", while ", ", however ", ", although ", ", so "],
+)  # fmt: skip
+def test_agb_cap_in_other_words_steps_aside_at_a_clause_boundary(joint):
+    from waive.atlas.verify import agb_cap_clause_problem, insured_field_problem
+
+    # A second clause may name insured patients in words _INSURED_WORDS does not list.
+    quote = OWENSBORO_AGB_CAP.rstrip(".") + joint + "patients whose health plan leaves a balance."
+    assert agb_cap_clause_problem(quote, True) is None
+    assert insured_field_problem(quote, True) is None
+
+
+@pytest.mark.xfail(
+    strict=True, reason="residual: one clause naming insured patients by payer words"
+)
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Patients whose health plan leaves a balance qualify for care discounted to the amount we "
+        "generally bill insured patients.",
+        "Medicare patients who qualify will receive care discounted to the amount the hospital "
+        "generally bills patients with commercial insurance.",
+    ],
+)
+def test_agb_cap_in_other_words_residual_payer_words_in_one_clause(quote):
+    from waive.atlas.verify import insured_field_problem
+
+    assert insured_field_problem(quote, True) is None
+
+
 def test_a_discount_given_as_a_range_or_a_floor_is_not_one_tier():
     from waive.atlas.verify import RANGE_REASON, discount_range_in_quote
 

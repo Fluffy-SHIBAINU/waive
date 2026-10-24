@@ -730,11 +730,89 @@ def _names_insurance_only_as_absent(text: str) -> bool:
     return _INSURED_WORDS.search(rest) is None and _OTHER_PAYER.search(rest) is None
 
 
+# The amounts-generally-billed cap in other words, which _AGB_CLAUSE and _PRICE_CAP_CLAUSE do not
+# read (Owensboro Health Muhlenberg, 180004: "not be personally responsible for paying more than
+# the amount we generally bill patients having insurance coverage"). Who the amount is billed to,
+# when that group is insured patients: "insured patients", "patients having (commercial)
+# insurance (coverage)", "individuals who have insurance", "those covered under an insurance plan".
+_INSURED_GROUP = (
+    r"(?:(?:commercially |privately )?insured (?:patients?|individuals?|persons?|people|members)"
+    r"|(?:(?:those|all|other) )?(?:patients?|individuals?|persons?|people|those)"
+    r" (?:who have|who are covered by|having|with|that have|covered (?:by|under))"
+    r" (?:an? |any )?(?:health |commercial |private |medical )?(?:insurance|insurers?)"
+    r"(?: (?:coverage|plans?))?)"
+)
+# "amount(s)"/"average" and at most three words, or "those"/"that" right before "generally", then
+# "generally bill(s|ed)" or "generally charge(s|d)", an optional "by the hospital", "to", and the
+# insured group. The span ends with the group, so a later mention of insured patients stays.
+_AGB_BENCHMARK = re.compile(
+    r"(?:\b(?:amounts?|average)\b(?: [\w'&-]+){0,3}?|\b(?:those|that)) generally "
+    r"(?:bill|bills|billed|charge|charges|charged)\b"
+    r"(?: by (?:the |a |each |our )?[\w'&-]+(?: [\w'&-]+)?)??"
+    r" (?:to )?" + _INSURED_GROUP + r"\b"
+)
+# The words that make the benchmark a price comparison: "not more than", "cannot exceed",
+# "limited to", "equal to", "discounted to".
+_COMPARISON = re.compile(
+    r"\b(?:more|greater|higher|less|exceed\w*|limit\w*|equal|equivalent|discounted to|reduced to)\b"
+)
+# A clause boundary inside the quote: "." or ";" before more text, the " || " join, a list glyph,
+# a colon or " - " before more text, and ", and|but|while|however|although|so". Another clause
+# may name insured patients in words _INSURED_WORDS does not list (health plan, insurer).
+_CAP_CLAUSE_BOUNDARY = re.compile(
+    r"[.;](?=\s+\S)|\s\|\|\s|[•●▪◦■➢·]|:\s+\S|\s-\s"
+    r"|,\s*(?:and|but|while|however|although|so)\b"
+)
+# Spellings of words _INSURED_WORDS counts that it misses: "out of pocket" with spaces or U+2010,
+# "co pay(s|ments)" with a space or U+2010, "co‐insurance" with U+2010.
+_INSURED_WORD_VARIANTS = re.compile(
+    r"\bout[\s\-‐]+of[\s\-‐]+pocket\b|\bco[\s‐]pay\w*|\bco‐insurance\b"
+)
+
+
+def _comparison_spans(text: str) -> list[re.Match[str]]:
+    """The benchmark spans that a comparison word, between the start of the quote and the span's
+    "generally", makes a price comparison."""
+    spans = []
+    for match in _AGB_BENCHMARK.finditer(text):
+        generally = match.start() + match.group(0).find(" generally")
+        if _COMPARISON.search(text, 0, generally):
+            spans.append(match)
+    return spans
+
+
+def _insured_only_in_agb_cap_clause(text: str) -> bool:
+    """Whether a normalised, one-clause quote names insured patients only as the comparison
+    group of an amounts-generally-billed cap, which prices care for whoever qualifies and says
+    nothing about whether insured patients may apply."""
+    if _CAP_CLAUSE_BOUNDARY.search(text):
+        return False
+    spans = _comparison_spans(text)
+    if not spans:
+        return False
+    rest = text
+    for match in reversed(spans):
+        rest = rest[: match.start()] + " " + rest[match.end() :]
+    return _INSURED_WORDS.search(rest) is None and _INSURED_WORD_VARIANTS.search(rest) is None
+
+
+def agb_cap_clause_problem(quote: str, value: bool) -> str | None:
+    """PRICE_CAP_REASON when a true insured_patients_covered stands only on the comparison group
+    of a one-clause AGB cap in other words ("the amount we generally bill patients having
+    insurance coverage"), or None. A false value is the false branch's call."""
+    if not value or "\n" in quote:
+        return None
+    text = normalize(quote)
+    if _INSURED_WORDS.search(text) is None:
+        return None
+    return PRICE_CAP_REASON if _insured_only_in_agb_cap_clause(text) else None
+
+
 def insured_field_problem(quote: str, value: bool) -> str | None:
     """Why an insured_patients_covered value does not stand on its quote, or None. Either value
     fails on the AGB cap, another price cap or a bare heading. True needs a quote that speaks of
-    insured patients and is not only about payment terms or the lack of insurance; false needs a
-    quote that leaves insured patients out of financial assistance."""
+    insured patients and is not only about payment terms, the lack of insurance or the AGB cap in
+    other words; false needs a quote that leaves insured patients out of financial assistance."""
     text = normalize(quote)
     if quotes_only_the_agb_cap(quote):
         return AGB_CAP_REASON
@@ -749,7 +827,7 @@ def insured_field_problem(quote: str, value: bool) -> str | None:
             return PAYMENT_PLAN_REASON
         if _names_insurance_only_as_absent(text):
             return ABSENT_REASON
-        return None
+        return agb_cap_clause_problem(quote, value)
     return None if _quote_excludes_insured(text) else INSURED_LEFT_OUT_REASON
 
 
