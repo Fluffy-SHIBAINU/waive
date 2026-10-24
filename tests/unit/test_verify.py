@@ -3661,6 +3661,207 @@ def test_verify_sheet_keeps_a_free_care_limit_read_right(value, quote, state, do
     assert not [r for r in report.rejected if r[0] == "eligibility.free_care_max_fpl"]
 
 
+# Owensboro Health Muhlenberg (180004, and its sisters 180038 and 180070) published free care to
+# 300% from the system's FAQ page, an Eve import, while policy 100-317, effective 1/6/26, which the
+# same sheets cite, gives "100% assistance" up to 400%. Verbatim from the stored documents.
+OWENSBORO_FAQ_ID = "web-378082c0ab26ee03"
+OWENSBORO_POLICY_ID = "fap-738db57f691c27d1"
+OWENSBORO_FREE_LIMIT = (
+    "Incomes up to 300% of the federal poverty level are eligible for 100% financial assistance."
+)
+OWENSBORO_FAQ = (
+    "Q. What income level qualifies?\nA. Incomes up to 300% of the federal poverty level are "
+    "eligible for 100% financial assistance. A minimum of 80% assistance is available for incomes "
+    "up to 400% of the federal poverty level.\nQ. How much co"
+)
+OWENSBORO_POLICY = (
+    "5. Complies with the Patient Responsibilities listed in Section III.E. \nUnder the Financial "
+    "Assistance Program, Uninsured Patients and Patients with a balance due after insurance that "
+    "\nhave a household income (including Assets such as checking or savings accounts) at or "
+    "below 400% of the Federal \nPoverty Guidelines are eligible for 100% assistance. \n"
+)
+OWENSBORO_DOCS = {OWENSBORO_FAQ_ID: OWENSBORO_FAQ, OWENSBORO_POLICY_ID: OWENSBORO_POLICY}
+# Cape Fear Valley (340028, 340071, 340188, 341315), verbatim: the bracketed "100% assistance"
+# sentence follows the 200% one, and the discount band "between 201% and 400%" follows it.
+CAPE_FEAR_PAGE_ID = "web-d2c67f8bfff0fbae"
+CAPE_FEAR_POLICY = (
+    "Definitions: \nCharity (Indigent) means household income that is equal to or less than 200% "
+    "of the Federal \nPoverty Guidelines.  (Qualifying applicants will receive 100% assistance "
+    "with their hospital \nobligation.) \n \nDiscount means a sliding scale reduction in patient "
+    "balances when household income is between \n201% and 400% of the federal poverty "
+    "guidelines.  The discount will be between 25% and 75%. \n"
+)
+CAPE_FEAR_PAGE = (
+    "Charity (indigent) - household income that is equal to or less than 200% of the Federal "
+    "Poverty Guidelines. (Qualifying applicants will receive 100% assistance with their hospital "
+    "obligation.)\nDiscount - a sliding scale reduction in patient balances when household income "
+    "is between 201% and 500% of the federal poverty guidelines. The discount will be between 25% "
+    "and 75%."
+)
+# A current policy that agrees with the FAQ (constructed).
+POLICY_AGREEING_AT_300 = (
+    "Patients at or below 300% of the Federal Poverty Guidelines are eligible for 100% assistance."
+)
+
+
+def test_policy_free_care_limits_reads_100_percent_assistance():
+    from waive.atlas.verify import free_care_limits_stated, policy_free_care_limits
+
+    assert policy_free_care_limits(OWENSBORO_POLICY) == {Decimal("400")}
+    # The shared reading is unchanged, so publish.document_conflicts still keeps The Outer Banks
+    # Hospital (341324), whose older page alone gives "100% assistance" below 200%.
+    assert free_care_limits_stated(OWENSBORO_POLICY) == set()
+
+
+def test_policy_free_care_limits_ends_a_sentence_after_a_closing_bracket():
+    from waive.atlas.verify import policy_free_care_limits
+
+    assert policy_free_care_limits(CAPE_FEAR_POLICY) == set()
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        # Decision B: a hedged "up to 100% assistance" names no free-care limit (constructed).
+        "Patients with income at or below 400% of the Federal Poverty Guidelines may be eligible "
+        "for up to 100% assistance.",
+        "Patients at or below 400% of the Federal Poverty Guidelines receive up to 100% "
+        "assistance.",
+        # Cost sharing waived is no free band (constructed, Lima's shape).
+        "Insured patients at or below 400% of the Federal Poverty Guidelines receive 100% "
+        "assistance with co-pays and deductibles.",
+    ],
+)
+def test_policy_free_care_limits_skips_hedged_help_and_cost_sharing(policy):
+    from waive.atlas.verify import policy_free_care_limits
+
+    assert policy_free_care_limits(policy) == set()
+
+
+def test_policy_contradicts_web_limit_holds_owensboros_faq():
+    from waive.atlas.verify import policy_contradicts_web_limit
+
+    assert policy_contradicts_web_limit(Decimal("300"), OWENSBORO_FAQ_ID, OWENSBORO_DOCS)
+
+
+@pytest.mark.parametrize(
+    "source_id",
+    [
+        "fap-378082c0ab26ee03",
+        "summary-378082c0ab26ee03",
+        "billing-378082c0ab26ee03",
+        "application-378082c0ab26ee03",
+        "src-st-example-fap",
+    ],
+)
+def test_policy_contradicts_web_limit_reads_only_web_pages(source_id):
+    # The same two texts, the FAQ's under any other class: only a page of the hospital's site is
+    # weighed against its policy. The Outer Banks Hospital (341324) quotes its 300 from ECU
+    # Health's policy, and its older page saying 200 never holds it.
+    from waive.atlas.verify import policy_contradicts_web_limit
+
+    docs = {source_id: OWENSBORO_FAQ, OWENSBORO_POLICY_ID: OWENSBORO_POLICY}
+    assert not policy_contradicts_web_limit(Decimal("300"), source_id, docs)
+
+
+@pytest.mark.parametrize(
+    ("value", "policies"),
+    [
+        # The page agrees with the policy.
+        (400, [OWENSBORO_POLICY]),
+        (300, [POLICY_AGREEING_AT_300]),
+        # The policy names the value among its limits (constructed).
+        (300, ["Patients at or below 300% of the FPL receive free care; patients at 301% to 400% "
+               "of the FPL receive an 80% discount."]),
+        # The policy names no free-care limit (constructed), or only hedged help.
+        (300, ["A sliding scale of discounted charges is available up to 450% of the FPL."]),
+        (300, ["Patients with income at or below 400% of the Federal Poverty Guidelines may be "
+               "eligible for up to 100% assistance."]),
+        # No policy at all.
+        (300, []),
+        # An older stored policy disagrees, the current one agrees (constructed): every policy
+        # that names a limit must disagree.
+        (300, [OWENSBORO_POLICY, POLICY_AGREEING_AT_300]),
+    ],
+)  # fmt: skip
+def test_policy_contradicts_web_limit_keeps(value, policies):
+    from waive.atlas.verify import policy_contradicts_web_limit
+
+    docs = {OWENSBORO_FAQ_ID: OWENSBORO_FAQ}
+    docs |= {f"fap-{number:016x}": policy for number, policy in enumerate(policies)}
+    assert not policy_contradicts_web_limit(Decimal(value), OWENSBORO_FAQ_ID, docs)
+
+
+def test_policy_contradicts_web_limit_needs_the_page_to_name_the_policys_limit():
+    # An accepted miss (constructed from the FAQ): a page that names only its own 300 does not show
+    # that it and the policy describe one scale.
+    from waive.atlas.verify import policy_contradicts_web_limit
+
+    page = OWENSBORO_FAQ.replace(
+        " A minimum of 80% assistance is available for incomes up to 400% of the federal poverty "
+        "level.",
+        "",
+    )
+    docs = {OWENSBORO_FAQ_ID: page, OWENSBORO_POLICY_ID: OWENSBORO_POLICY}
+    assert not policy_contradicts_web_limit(Decimal("300"), OWENSBORO_FAQ_ID, docs)
+    # Nor is a page held whose text is not among the documents.
+    assert not policy_contradicts_web_limit(
+        Decimal("300"), OWENSBORO_FAQ_ID, {OWENSBORO_POLICY_ID: OWENSBORO_POLICY}
+    )
+
+
+def test_policy_contradicts_web_limit_keeps_cape_fear_valley():
+    # A rebuild quoting the page's 200 is right: the policy's bracketed "100% assistance" names no
+    # poverty level, and its 400 tops the discount band.
+    from waive.atlas.verify import policy_contradicts_web_limit
+
+    docs = {CAPE_FEAR_PAGE_ID: CAPE_FEAR_PAGE, "fap-dcd1ac5a6c7aa5c1": CAPE_FEAR_POLICY}
+    assert not policy_contradicts_web_limit(Decimal("200"), CAPE_FEAR_PAGE_ID, docs)
+
+
+def with_web_free_limit(value, quote, listed):
+    """with_free_limit quoted from the Owensboro FAQ, with the FAQ and the `listed` source ids among
+    the sheet's sources."""
+    sheet = with_free_limit(value, quote)
+    cited = sheet.eligibility.free_care_max_fpl.model_copy(update={"source_id": OWENSBORO_FAQ_ID})
+    sources = [
+        *sheet.sources,
+        *(sheet.sources[0].model_copy(update={"id": id_}) for id_ in [OWENSBORO_FAQ_ID, *listed]),
+    ]
+    return sheet.model_copy(
+        update={
+            "eligibility": sheet.eligibility.model_copy(update={"free_care_max_fpl": cited}),
+            "sources": sources,
+        }
+    )
+
+
+def test_verify_sheet_holds_a_web_free_care_limit_the_policy_contradicts():
+    from waive.atlas.verify import HOLDING_REASONS, WEB_LIMIT_CONTRADICTED_REASON
+
+    sheet = with_web_free_limit(300, OWENSBORO_FREE_LIMIT, [OWENSBORO_POLICY_ID])
+    report = verify_sheet(sheet, DOCS | OWENSBORO_DOCS)
+    assert report.rejected == [("eligibility.free_care_max_fpl", WEB_LIMIT_CONTRADICTED_REASON)]
+    assert WEB_LIMIT_CONTRADICTED_REASON in HOLDING_REASONS
+    # Without the policy the same field passes: no other rule reads the FAQ's 300 as wrong.
+    assert verify_sheet(sheet, DOCS | {OWENSBORO_FAQ_ID: OWENSBORO_FAQ}).ok
+
+
+def test_verify_sheet_weighs_a_web_limit_only_against_the_sheets_own_policies():
+    from waive.atlas.verify import TRANSLATION_REASON
+
+    docs = DOCS | OWENSBORO_DOCS
+    # A policy set aside contradicts nothing.
+    sheet = with_web_free_limit(300, OWENSBORO_FREE_LIMIT, [OWENSBORO_POLICY_ID])
+    assert verify_sheet(sheet, docs, {OWENSBORO_POLICY_ID: TRANSLATION_REASON}).ok
+    # Nor does a stored policy the sheet does not list.
+    assert verify_sheet(with_web_free_limit(300, OWENSBORO_FREE_LIMIT, []), docs).ok
+    # A current policy that agrees beside the older one keeps the page's limit.
+    agreeing = "fap-0000000000000300"
+    sheet = with_web_free_limit(300, OWENSBORO_FREE_LIMIT, [OWENSBORO_POLICY_ID, agreeing])
+    assert verify_sheet(sheet, docs | {agreeing: POLICY_AGREEING_AT_300}).ok
+
+
 # Russell Regional (171350) published an assistance ceiling of 70 from its free-care line, while
 # its table runs on to 200%, the policy's real ceiling.
 RUSSELL_FREE_LINE = (
@@ -3873,16 +4074,21 @@ def test_holding_reasons():
         HOLDING_REASONS,
         OTHER_STATE_FACILITY_REASON,
         OTHER_STATE_REASON,
+        WEB_LIMIT_CONTRADICTED_REASON,
     )
 
     assert HOLDING_REASONS == (
         PATIENT_SHARE_REASON,
         CEILING_FREE_BAND_REASON,
         OTHER_STATE_FACILITY_REASON,
+        WEB_LIMIT_CONTRADICTED_REASON,
     )
     assert CEILING_FREE_BAND_REASON == "quote states the free-care band, not the ceiling"
     assert OTHER_STATE_FACILITY_REASON == (
         "quote states the band for another state's facilities, named by its postal code"
+    )
+    assert WEB_LIMIT_CONTRADICTED_REASON == (
+        "the free-care limit is quoted from a web page; the hospital's policy states another"
     )
     assert OTHER_STATE_REASON not in HOLDING_REASONS
 

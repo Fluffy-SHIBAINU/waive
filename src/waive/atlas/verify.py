@@ -1518,13 +1518,26 @@ def ceiling_assistance_problem(quote: str) -> str | None:
     return None
 
 
+# policy_contradicts_web_limit: a web page's free-care limit that the hospital's policy contradicts.
+WEB_LIMIT_CONTRADICTED_REASON = (
+    "the free-care limit is quoted from a web page; the hospital's policy states another"
+)
+
+
 # A rejection for one of these reasons holds the sheet rather than only dropping the field: the
 # rest of the sheet would then publish a worse answer. A patient-share table hides the co-pay
 # band; without Russell's misread ceiling its table starts at 70% with nothing below; without
 # Trinity Bettendorf's Illinois free-care band its table starts at 200% with nothing below. A
 # ceiling an owner's ruling made is the owner's: the pipeline keeps it and records the conflict
-# (pipeline.OWNER_RULING_CONFLICT), as it does with Russell's own "discount 70" ruling.
-HOLDING_REASONS = (PATIENT_SHARE_REASON, CEILING_FREE_BAND_REASON, OTHER_STATE_FACILITY_REASON)
+# (pipeline.OWNER_RULING_CONFLICT), as it does with Russell's own "discount 70" ruling. A web
+# page's free-care limit that the policy contradicts is two of the hospital's own documents
+# disagreeing, an admin's call with both in view, as publish.document_conflicts treats it.
+HOLDING_REASONS = (
+    PATIENT_SHARE_REASON,
+    CEILING_FREE_BAND_REASON,
+    OTHER_STATE_FACILITY_REASON,
+    WEB_LIMIT_CONTRADICTED_REASON,
+)
 
 
 FREE_LIMIT_UNTIED_REASON = "quote does not state the free-care limit as an income limit"
@@ -1877,6 +1890,79 @@ def assistance_limits_stated(document_text: str) -> set[Decimal]:
     return found
 
 
+# The 2026-10-24 publication audit (task 7.20): Owensboro Health Muhlenberg (180004, and its
+# sisters 180038 and 180070) published free care to 300% from the system's FAQ page, an Eve import,
+# while policy 100-317, effective 1/6/26 and cited by the same sheets, says "at or below 400% of the
+# Federal Poverty Guidelines are eligible for 100% assistance". free_care_limits_stated knows "100%
+# financial assistance" but not a bare "100% assistance", so the policy named no limit. The wider
+# reading stays with this rule: in the shared one, publish.document_conflicts would hold The Outer
+# Banks Hospital (341324), whose 300 is quoted from ECU Health's policy while only its older page
+# gives "100% assistance" below 200%. Never hedged ("up to 100% assistance"; "may ... up to 100%",
+# decision B), never cost sharing ("100% assistance with co-pays").
+_HUNDRED_PERCENT_ASSISTANCE = re.compile(
+    r"(?<!up to )(?<!up to a )\b100 ?(?:%|percent) assistance\b"
+)
+# _SENTENCES, but a sentence also ends after a period that closes a bracket: Cape Fear Valley's
+# "... 200% of the Federal Poverty Guidelines. (Qualifying applicants will receive 100% assistance
+# with their hospital obligation.) Discount means ... between 201% and 400% ..." is three
+# sentences, and the "100% assistance" one names no poverty level (340028, 340071, 340188, 341315).
+_SENTENCES_PAST_BRACKETS = re.compile(r"(?<=[.;])\)?\s+|\n{2,}|•|▪")
+
+
+def policy_free_care_limits(document_text: str) -> set[Decimal]:
+    """The free-care limits a policy states, as policy_contradicts_web_limit reads them:
+    free_care_limits_stated, plus the poverty-level percentages of each sentence that gives "100%
+    assistance" (not hedged, not about co-pays, co-insurance or deductibles), sentences ending also
+    after ".)"."""
+    found = set(free_care_limits_stated(document_text))
+    for sentence in _SENTENCES_PAST_BRACKETS.split(normalize(document_text)):
+        if (
+            _FPL_WORDS.search(sentence) is None
+            or _HUNDRED_PERCENT_ASSISTANCE.search(sentence) is None
+        ):
+            continue
+        if _HEDGED_UP_TO_FULL.search(sentence) or _COST_SHARING.search(sentence):
+            continue
+        found.update(number for number, _ in _tied_percents(_poverty_text(sentence)))
+    return found
+
+
+def _document_class(source_id: str) -> str:
+    """The class a source id names (`<class>-<sha16>`: scout.source_id_for, or Eve's ids through
+    eve_import): "web" for a page of the hospital's site, which only Eve's imports have, "fap" for
+    its policy, "application", "summary" or "billing". Read from the id itself:
+    refresh.doc_class_of counts a "web" page as "fap"."""
+    return source_id.split("-", 1)[0]
+
+
+def policy_contradicts_web_limit(
+    value: Decimal, source_id: str, documents: Mapping[str, str]
+) -> bool:
+    """Whether a free-care limit quoted from a page of the hospital's site (`source_id` of class
+    "web") is contradicted by the policies (class "fap") among `documents`, the sheet's own: some
+    policy states free-care limits (policy_free_care_limits), no policy that states one names
+    `value`, and the page itself names one of the policies' limits (a poverty-tied percentage, or
+    one its sentences about the hospital's help name), so the two describe one scale and disagree
+    only on where full help stops. Owensboro Health's FAQ (180004) says "Incomes up to 300% ... are
+    eligible for 100% financial assistance. A minimum of 80% assistance is available for incomes up
+    to 400% ..."; its policy gives 100% assistance to 400%. A value quoted from any other class of
+    document is never weighed, a policy that states no limit contradicts nothing, and an older
+    policy that disagrees does not outvote a current one that agrees. It writes no value: the
+    sheet is held, and the admin has both documents in view."""
+    page = documents.get(source_id)
+    if page is None or _document_class(source_id) != "web":
+        return False
+    stated = [
+        limits
+        for other, text in documents.items()
+        if _document_class(other) == "fap" and (limits := policy_free_care_limits(text))
+    ]
+    if not stated or any(value in limits for limits in stated):
+        return False
+    page_limits = {number for number, _ in _tied_percents(_poverty_text(page))}
+    return bool(set().union(*stated) & (page_limits | assistance_limits_stated(page)))
+
+
 def value_in_quote(value: Any, quote: str) -> bool:
     if isinstance(value, bool):
         return True
@@ -2127,6 +2213,13 @@ def verify_sheet(
     set_aside = set_aside or {}
     report = VerificationReport()
     insured_table = _insured_table(sheet, documents)
+    # What a web page's free-care limit is weighed against (policy_contradicts_web_limit): the
+    # documents the sheet lists, none set aside.
+    sheet_documents = {
+        source.id: documents[source.id]
+        for source in sheet.sources
+        if source.id in documents and source.id not in set_aside
+    }
     for path, cited in sheet.field_paths():
         if cited.layer is Layer.REPORTED:
             report.accepted.append(path)
@@ -2187,6 +2280,10 @@ def verify_sheet(
             report.rejected.append((path, FREE_BAND_FEE_REASON))
         elif path == "eligibility.free_care_max_fpl" and full_help_band_above(cited.value, text):
             report.rejected.append((path, FREE_LIMIT_BELOW_FULL_HELP_REASON))
+        elif path == "eligibility.free_care_max_fpl" and policy_contradicts_web_limit(
+            cited.value, cited.source_id or "", sheet_documents
+        ):
+            report.rejected.append((path, WEB_LIMIT_CONTRADICTED_REASON))
         elif path == "eligibility.free_care_max_fpl" and quotes_assistance_ceiling(
             cited.quote or ""
         ):
