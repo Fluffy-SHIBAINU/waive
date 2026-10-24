@@ -1,0 +1,390 @@
+"""Tests for the revised insured-agb rule (revised.py: the diagnosis rule plus the skeptic's G1
+comparison-word and G2 one-clause guards). Run from the repository:
+
+    cd /Users/grey/Desktop/dev/nebius_hackathon && uv run --frozen pytest -q -p no:cacheprovider \
+        /private/tmp/claude-501/-Users-grey-Desktop-dev-eventhorizon/b529e6d4-a357-482a-ba81-d6830b9a174d/scratchpad/waive/a720/insured-agb/tests_revised.py
+"""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+from candidate import insured_field_problem_with_candidate  # noqa: E402
+from revised import agb_cap_clause_problem, insured_field_problem_revised  # noqa: E402
+from waive.atlas.verify import AGB_CAP_REASON, insured_field_problem  # noqa: E402
+
+# The flagged quote: Owensboro Health Muhlenberg (180004, KY), plain language summary (Exhibit C).
+FLAGGED_180004 = (
+    "If OH determines that you are eligible for financial assistance, you will not be personally "
+    "responsible for paying more than the amount we generally bill patients having insurance "
+    "coverage for the same care."
+)
+
+
+def test_flagged_quote_passes_today():
+    assert insured_field_problem(FLAGGED_180004, True) is None
+
+
+def test_flagged_quote_is_rejected():
+    assert agb_cap_clause_problem(FLAGGED_180004, True) == AGB_CAP_REASON
+    assert insured_field_problem_revised(FLAGGED_180004, True) == AGB_CAP_REASON
+
+
+# ---------------------------------------------------------------------------------------------
+# Still caught: the diagnosis's real paraphrases (all one clause, all with a comparison word) and
+# the true benchmark-only caps from the skeptic's edge set.
+CAUGHT = [
+    # Kettering Health (OH)
+    "If you are eligible for financial assistance under this policy, Kettering Health will not "
+    "charge more for your emergency or other medically necessary care than the amounts we "
+    "generally bill to individuals who have insurance for such care.",
+    # PMC
+    "PMC will not charge a patient who qualifies for financial assistance more for emergency or "
+    "other medically necessary services than the amount that PMC generally bills patients with "
+    "insurance for the same services.",
+    # JTDMH (fap-412c331ce16611e8): kept caught because the optional G3 is not applied
+    "Notwithstanding the sliding scale described above, where there is an award of financial "
+    "assistance that does not cover 100% of gross charges for the service, the amounts charged "
+    "to patients eligible under this policy for discounted care will not be more than the "
+    "amount JTDMH generally bills patients having insurance for such care under Medicare "
+    "fee-for-service or private health insurers.",
+    # MUSC (fap-8051aed08d0f7080): same
+    "The amounts charged to patients eligible under this policy will not be more than the amount "
+    "MUSC Health generally bills patients having insurance under Medicare.",
+    # Cleveland Clinic plain language summary (and one bullet of its application block, alone)
+    "If your annual family income is between 251% and 400% of the FPG, you will receive care "
+    "discounted to the amount we generally bill insured patients for such services.",
+    "If you receive financial assistance under our policy, you will not be charge more for "
+    "medically necessary services than the amount we generally bill patients having commercial "
+    "insurance.",
+    "Not more than those generally billed to individuals who have insurance covering such care.",
+    # Skeptic's true caps C3-C6 (C1 is the flagged quote; C2, C7, C8 are rejected today already)
+    "Charges to FAP-eligible patients are limited to the amount we generally bill patients with "
+    "commercial insurance.",
+    "Eligible patients will receive a discount equal to the average generally charged to insured "
+    "patients.",
+    # G1 reads words inside the span: "equal to that generally charged"
+    "Eligible patients are charged an amount equal to that generally charged to insured patients.",
+    "Eligible patients will be responsible for no more than the amounts generally charged by the "
+    "hospital to individuals who have health insurance coverage.",
+]
+
+
+@pytest.mark.parametrize("quote", CAUGHT)
+def test_one_clause_benchmark_caps_are_rejected(quote):
+    assert insured_field_problem(quote, True) is None  # passes today
+    assert agb_cap_clause_problem(quote, True) == AGB_CAP_REASON
+    assert insured_field_problem_revised(quote, True) == AGB_CAP_REASON
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Uninsured patients who qualify will be charged no more than the amount the hospital "
+        "generally bills insured patients.",
+        "Discounted charges cannot exceed the amount we generally bill patients covered by private "
+        "insurers.",
+        "FAP-eligible members are charged no more than the amount we generally bill commercially "
+        "insured members.",
+    ],
+)
+def test_caps_rejected_today_keep_todays_reason(quote):
+    today = insured_field_problem(quote, True)
+    assert today is not None
+    assert insured_field_problem_revised(quote, True) == today
+
+
+# ---------------------------------------------------------------------------------------------
+# Kept: the diagnosis's negatives (insured words outside the benchmark, or no benchmark).
+DIAGNOSIS_NEGATIVES = [
+    # 180004's own policy, the sentences the auditors would cite instead.
+    "This policy establishes the Financial Assistance Program that is available to Uninsured "
+    "Patients and Patients with a balance due after insurance and copays",
+    "If you are uninsured or have a balance remaining after insurance, you will generally "
+    "qualify for discounted Emergency and other Medically Necessary Care under OH's Financial "
+    "Assistance Program",
+    # Baptist Health
+    "If you are uninsured or your insurance does not allow emergency or medically necessary care "
+    "provided by a Baptist Health hospital, then you may be allowed a discount that limits your "
+    "payment responsibility to the amounts generally billed to individuals who have insurance "
+    "covering such care.",
+    # 040055 (AR), stored and accepted today.
+    "Insured patients receiving emergency or medically necessary care that is not allowed by the "
+    "patient's insurance policy may also be given a discount from gross charges that limits "
+    "payment responsibility to the amounts generally billed [AGB] by each hospital.",
+    "Insured patients will not be charged more than the amount we generally bill insured "
+    "patients for the same care.",
+    "Underinsured patients will not pay more than the amount we generally bill patients having "
+    "insurance coverage.",
+    "Eligible patients will not pay more than the amount we generally bill patients having "
+    "insurance, and insured patients may also apply for help with their deductibles.",
+    "Services that are generally billed to insured patients are eligible for financial "
+    "assistance.",
+    # 301309 and 271330, stored and accepted today.
+    "Insured patients will not have the AGB applied 2. The FA discount will be applied directly "
+    "to the balance",
+    "Eligible patients with insurance coverage are not personally responsible to pay more than "
+    "AGB after all payments by the health insurer have been applied.",
+]
+
+
+@pytest.mark.parametrize("quote", DIAGNOSIS_NEGATIVES)
+def test_diagnosis_negatives_are_kept(quote):
+    assert agb_cap_clause_problem(quote, True) is None
+    assert insured_field_problem_revised(quote, True) is None
+
+
+# The skeptic's false rejections of the raw candidate: a correct true value whose quote names
+# insured patients only in words _INSURED_WORDS does not list (health plan, insurer, third-party
+# payer, coverage, cost-sharing, U+2010 "out‐of‐ pocket"), or uses the benchmark phrase as what
+# the help is applied to. The raw candidate rejects each; the revised rule keeps each.
+SKEPTIC_FALSE_REJECTIONS = [
+    # E1: two sentences (G2)
+    ("E1 health plan",
+     "Financial assistance is available to uninsured patients and to patients with a balance after "
+     "their health plan has paid. Charges to eligible patients are limited to the amount we "
+     "generally bill patients with insurance for the same care."),
+    # E2: two sentences (G2)
+    ("E2 insurer",
+     "Financial assistance is available to uninsured patients and to patients with a balance "
+     "remaining after their insurer pays. You will not be personally responsible for paying more "
+     "than the amount we generally bill insured patients."),
+    # E3: two sentences (G2)
+    ("E3 third-party payer",
+     "The Financial Assistance Program is available for patient balances remaining after payment "
+     "by any third-party payer. FAP-eligible patients receive care discounted to the amount the "
+     "hospital generally bills to patients with insurance."),
+    # E4: ";" (G2)
+    ("E4 Medicare/commercial plan",
+     "Patients covered by Medicare, Medicaid or a commercial health plan who cannot pay their "
+     "remaining balance may apply; approved patients' charges will not exceed the amount we "
+     "generally bill insured patients."),
+    # E5: ", and" (G2)
+    ("E5 regardless of coverage",
+     "Financial assistance is available to all patients regardless of their coverage status, and "
+     "an eligible patient's charges will be limited to the amount that we generally bill patients "
+     "who have health insurance."),
+    # E7: no comparison word before "generally" (G1)
+    ("E7 benchmark as what help is applied to",
+     "Financial assistance may be applied to the amounts we generally bill patients with insurance "
+     "once their claims have been processed."),
+    # E8: two sentences (G2)
+    ("E8 cost-sharing",
+     "Financial assistance is available for patient cost-sharing balances. Discounted charges will "
+     "not exceed the amount the hospital generally bills patients having insurance coverage."),
+    # E16: ";" (G2); U+2010 hyphens, which normalize() does not fold
+    ("E16 U+2010 out-of-pocket",
+     "OH offers financial assistance to those who have out‐of‐ pocket responsibilities "
+     "they cannot afford; you will not be personally responsible for paying more than the amount "
+     "we generally bill patients having insurance coverage."),
+    # E23: ", and" (G2)
+    ("E23 ', and' joint",
+     "If you have a health plan, any balance you owe after it pays is eligible, and your charges "
+     "will not exceed the amount we generally bill patients with insurance."),
+    # E24: bullets (G2)
+    ("E24 bullets",
+     "• uninsured patients • patients whose insurer has denied the claim • care is "
+     "discounted to the amount we generally bill insured patients"),
+]
+
+
+@pytest.mark.parametrize("label,quote", SKEPTIC_FALSE_REJECTIONS, ids=[e[0] for e in SKEPTIC_FALSE_REJECTIONS])
+def test_skeptic_false_rejections_are_kept(label, quote):
+    assert insured_field_problem(quote, True) is None  # accepted today
+    assert insured_field_problem_with_candidate(quote, True) == AGB_CAP_REASON  # the raw rule's error
+    assert agb_cap_clause_problem(quote, True) is None
+    assert insured_field_problem_revised(quote, True) is None
+
+
+# Residual the skeptic accepted: one clause, insured patients named only by payer words beside the
+# paraphrased cap. These should be kept and are not; strict, so a later fix shows up as XPASS.
+RESIDUAL = [
+    ("E21 single clause health plan",
+     "Patients whose health plan leaves a balance qualify for care discounted to the amount we "
+     "generally bill insured patients."),
+    ("E22 single clause Medicare",
+     "Medicare patients who qualify will receive care discounted to the amount the hospital "
+     "generally bills patients with commercial insurance."),
+]
+
+
+@pytest.mark.xfail(strict=True, reason="residual: one clause, insured named only by payer words (skeptic E21/E22)")
+@pytest.mark.parametrize("label,quote", RESIDUAL, ids=[e[0] for e in RESIDUAL])
+def test_residual_payer_word_single_clause_is_kept(label, quote):
+    assert insured_field_problem_revised(quote, True) is None
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        # E21/E22 with the 7.17 cap verbs or the spelled-out AGB: today's chain already rejects
+        "Patients whose health plan leaves a balance will not be charged more than the amount we "
+        "generally bill insured patients.",
+        "Patients whose health plan leaves a balance qualify for care discounted to the amounts "
+        "generally billed to insured patients.",
+        "Medicare patients who qualify will not pay more than the amount the hospital generally "
+        "bills patients with commercial insurance.",
+    ],
+)
+def test_residual_shape_is_todays_call_with_717_verbs(quote):
+    assert insured_field_problem(quote, True) is not None
+
+
+# The skeptic's other keep wordings, accepted today and by the raw candidate: still kept.
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Financial assistance is available to all patients regardless of insurance status || "
+        "Eligible patients will not be personally responsible for paying more than the amount we "
+        "generally bill insured patients.",
+        "Uninsured and underinsured patients may apply. Charges are limited to the amount we "
+        "generally bill patients having insurance coverage.",
+        "If you are uninsured or have a balance remaining after insurance, you will not be "
+        "responsible for paying more than the amount we generally bill patients having insurance "
+        "coverage.",
+        "Patients with high-deductible plans may qualify; charges are discounted to the amount the "
+        "hospital generally bills insured patients.",
+        "Both insured and uninsured patients may apply, and charges are limited to the amount that "
+        "PMC generally bills patients with insurance.",
+        "Assistance covers coinsurance and co-pays; you will be charged no more than the amount we "
+        "generally bill patients with insurance.",
+        "Patients who have insurance coverage and a remaining balance are eligible; their discounted "
+        "charges will not exceed those generally billed to patients who have insurance.",
+        "Eligible patients' charges are limited to the amount we generally bill patients having "
+        "insurance, but insured patients must first exhaust their benefits.",
+        "Financial assistance applies to charges that are generally billed to insured patients "
+        "after their plan pays.",
+        "Assistance is offered to those generally billed as insured patients who have a remaining "
+        "balance.",
+        "Under- insured patients may apply; charges are limited to the amount we generally bill "
+        "patients with insurance.",
+        "Charges that exceed what we generally bill insured patients are written off for patients "
+        "with a health plan.",
+    ],
+)
+def test_other_keep_wordings_are_kept(quote):
+    assert insured_field_problem(quote, True) is None
+    assert insured_field_problem_revised(quote, True) is None
+
+
+# ---------------------------------------------------------------------------------------------
+# The guards themselves.
+@pytest.mark.parametrize(
+    "joint",
+    [". Insured patients", "; insured patients", " || insured patients", " • insured patients",
+     ", and insured patients", ", but insured patients", ", while insured patients",
+     ", however insured patients", ", although insured patients"],
+)
+def test_g2_any_internal_boundary_steps_aside(joint):
+    # the flagged cap followed by a second clause: left to today's chain, which accepts it
+    quote = FLAGGED_180004.rstrip(".") + joint + " must apply first."
+    assert insured_field_problem_revised(quote, True) == insured_field_problem(quote, True)
+    assert agb_cap_clause_problem(quote, True) is None
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        FLAGGED_180004,  # one trailing period is no boundary
+        FLAGGED_180004 + "   ",  # nor trailing space
+        "Patients between 200.5% and 400% of the FPG will not pay more than the amount we generally "
+        "bill insured patients.",  # a decimal point is no boundary
+    ],
+)
+def test_g2_trailing_period_and_decimals_are_not_boundaries(quote):
+    assert agb_cap_clause_problem(quote, True) == AGB_CAP_REASON
+
+
+def test_g1_needs_the_comparison_before_generally():
+    # the comparison word after the span does not count
+    quote = "Assistance is applied to the amount we generally bill insured patients, never more."
+    assert agb_cap_clause_problem(quote, True) is None
+    # "less" inside "regardless"/"unless" does not count
+    quote = "Regardless of income, help is applied to the amount we generally bill insured patients."
+    assert agb_cap_clause_problem(quote, True) is None
+
+
+def test_only_comparison_spans_are_cut():
+    # a second, non-comparison benchmark span earlier in the quote keeps its insured words
+    quote = ("Help applied to the amounts we generally bill patients with insurance is never more "
+             "than the amount we generally bill insured patients.")
+    assert agb_cap_clause_problem(quote, True) is None
+
+
+# ---------------------------------------------------------------------------------------------
+# False values, no insured word, and wordings not covered.
+def test_false_values_are_left_to_the_false_branch():
+    quote = (
+        "Financial assistance is available only to uninsured patients, who will not pay more than "
+        "the amount we generally bill insured patients."
+    )
+    assert agb_cap_clause_problem(quote, False) is None
+    assert insured_field_problem_revised(quote, False) == insured_field_problem(quote, False)
+    assert agb_cap_clause_problem(FLAGGED_180004, False) is None
+    assert insured_field_problem_revised(FLAGGED_180004, False) == insured_field_problem(FLAGGED_180004, False)
+    quote = ("Insured patients are not eligible for financial assistance. Uninsured patients are "
+             "responsible for no more than the amount we generally bill insured patients.")
+    assert insured_field_problem_revised(quote, False) == insured_field_problem(quote, False)
+
+
+def test_no_insured_word_keeps_todays_reason():
+    quote = "You will not pay more than the amount we generally bill for the same care."
+    assert agb_cap_clause_problem(quote, True) is None
+    assert insured_field_problem_revised(quote, True) == insured_field_problem(quote, True)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "you will not be personally responsible for paying more than the a mount we generally bill "
+        "patients having insurance coverage.",  # OCR split
+        "you will not be personally responsible for paying more than the amount we usually bill "
+        "patients having insurance coverage.",  # no "generally"
+        "Financial assistance discounts never leave the patient owing more than AGB for insured "
+        "patients.",  # acronym
+    ],
+)
+def test_not_covered_wordings_are_unchanged(quote):
+    assert insured_field_problem_revised(quote, True) == insured_field_problem(quote, True)
+
+
+def test_cleveland_application_block_cited_whole_is_left_alone():
+    block = (
+        "If you are eligible for financial assistance under our policy, you will receive free or "
+        "discounted assistance according to the following income criteria: • If your annual "
+        "family income is up to 250% of the FPG, you will receive free care, • If your annual "
+        "family income is between 251% and 400% of the FPG, you will receive care discounted to "
+        "the amount we generally bill insured patients for such services."
+    )
+    assert agb_cap_clause_problem(block, True) is None
+
+
+# ---------------------------------------------------------------------------------------------
+def test_stored_180004_sheet_through_verify_sheet():
+    try:
+        from atlas_load import as_model, documents_for, latest_sheets
+    except Exception:  # pragma: no cover - the atlas copy is not available
+        pytest.skip("atlas copy not available")
+    import waive.atlas.verify as V
+
+    sheet = next((s for s in latest_sheets() if s["ccn"] == "180004"), None)
+    if sheet is None:
+        pytest.skip("180004 not in the atlas copy")
+    model, docs = as_model(sheet["body"]), documents_for(sheet["body"])
+    before = V.verify_sheet(model, docs)
+    original = V.insured_field_problem
+    V.insured_field_problem = insured_field_problem_revised
+    try:
+        after = V.verify_sheet(model, docs)
+    finally:
+        V.insured_field_problem = original
+    path = "eligibility.insured_patients_covered"
+    assert path in before.accepted
+    assert dict(after.rejected).get(path) == AGB_CAP_REASON
+    assert set(before.accepted) - set(after.accepted) == {path}
+    assert set(map(tuple, before.rejected)) <= set(map(tuple, after.rejected))

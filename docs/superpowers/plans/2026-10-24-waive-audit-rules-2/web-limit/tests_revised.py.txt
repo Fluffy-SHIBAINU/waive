@@ -1,0 +1,547 @@
+"""Tests for the revised free-care-source rules (task 7.20.1 after the skeptic's review; scratch).
+
+Run: cd /Users/grey/Desktop/dev/nebius_hackathon && uv run --frozen pytest -q -p no:cacheprovider \
+  /private/tmp/claude-501/-Users-grey-Desktop-dev-eventhorizon/b529e6d4-a357-482a-ba81-d6830b9a174d/scratchpad/waive/a720/free-care-source/tests_revised.py
+
+Quotes and document excerpts are verbatim from the stored sources (atlas copy) unless a case says
+it is a constructed wording. The skeptic's false positive (Cape Fear Valley, NC) is a negative
+test twice: on its verbatim excerpt and as the stored-sheet rebuild. The skeptic's 61 constructed
+wordings (edge_cases.py) run twice: through the rule functions (no atlas needed) and through
+today's verify_sheet against verify_sheet_revised (atlas copy; skipped without it). Misses the
+skeptic accepted are written down as tests, so a change in reach shows.
+"""
+
+import copy
+import sys
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "scripts"))
+sys.path.insert(0, str(HERE / "scripts_revised"))
+
+import candidate as C  # noqa: E402  (the diagnosis's rules, to show what each narrowing changes)
+import revised as R  # noqa: E402
+from edge_cases import CASES  # noqa: E402
+
+ATLAS = HERE.parent / "atlas.db"
+needs_atlas = pytest.mark.skipif(not ATLAS.exists(), reason="no atlas copy")
+
+# ---------------------------------------------------------------------------------------------
+# A. Ryan White schedule (Lake Charles Memorial, 190060, fap-f3166419d761f1fb)
+# ---------------------------------------------------------------------------------------------
+LCMH_QUOTE = "At or Below 200% of FPL Free Care (no fees from patient required)"
+LCMH_CAP_ROWS = (
+    "201%-300% of FPL Patient responsible for 7% of annual gross income "
+    "\n301% or greater of FPL Patient responsible for 10% of annual gross income\n\n"
+)
+LCMH_ATTACHMENT_G = (
+    "Page 13 of 19 \n \nRyan White CARE Act Eligibility \nAttachment G \n \nPurpose \nTo comply "
+    "with the Ryan White CARE (Comprehensive AIDS Resources Emergency) Act, Title XXVI, HIV Health "
+    "Care Services Program \nregarding annual cap on charges for applicable HIV patients.  Section "
+    "2617 (c) of the Act mandates a limitation of the patient’s \nfinancial responsibility under "
+    "the program. \n \nDefinitions: \n• The Ryan White CARE Act requires all grantees or recipients "
+    "receiving funding under the Ryan White CARE Act to post a schedule \nof charges. \n• Schedule "
+    "of Charges –  Table identifying the patient’s financial responsibility for services provided "
+    "in an applicable Lake Charles \nMemorial Health System (LCMHS) clinic that is treating HIV "
+    "patients for primary care. \n \nPolicy:  \nLake Charles Memorial Health System (LCMHS) "
+    "Patient Access Staff will provide a schedule of patient financial responsibility for HIV "
+    "\npatients receiving outpatient treatment in a clinic setting at LCMH S.  The annual cap on "
+    "the Schedule of Patient Financial \nResponsibility does not apply to services received at "
+    "other private medical providers.  \n \nProcedures: \n• A notice announcing the schedule of "
+    "patient financial responsibility will be made available to all patients receiving services "
+    "in the \nHIV outpatient clinic via either signage and/or a brochure.   \n \nIncome Criteria "
+    "Annual Cap of Patient Financial Responsibility \nAt or Below 200% of FPL Free Care (no fees "
+    "from patient required) \n" + LCMH_CAP_ROWS
+)
+LCMH_TIER_TABLE = (
+    "Medical Indigency \nA. A patient whose out of pocket medical expenses for the twelve months "
+    "prior to services exceed or is equal to 20% of the gross \nannual income will be eligible to "
+    "participate in Medical Indigence coverage program which will cover services at Tier 4 rates "
+    "(Please see Attachment C for additional \ninformation) \nTier Groups Income Level (based on "
+    "FPG) Patient Portion \nTier 1 138% or below $0.00 \nTier 2 139% - 150.99% P = C/1000 × 5 \n"
+)
+LCMH_POLICY = (
+    "• Proof of Qualified Alien Status. (See Attachment I) \nB. Patients who meet the income "
+    "criteria ... \n" + LCMH_TIER_TABLE + "\n" + LCMH_ATTACHMENT_G
+    + "Patients Approved for Government Programs Expedited Approval  \nAttachment H \n"
+)
+
+
+def test_a_rejects_the_ryan_white_row():
+    assert R.from_ryan_white_schedule(LCMH_QUOTE, LCMH_ATTACHMENT_G)
+    assert R.from_ryan_white_schedule(LCMH_QUOTE, LCMH_POLICY)
+
+
+def test_a_needs_two_income_caps_after_the_row():
+    # Constructed from the verbatim attachment: only the 7% row left after the free row.
+    one_cap = LCMH_ATTACHMENT_G.replace(
+        "\n301% or greater of FPL Patient responsible for 10% of annual gross income", ""
+    )
+    assert C.from_ryan_white_schedule(LCMH_QUOTE, one_cap)
+    assert not R.from_ryan_white_schedule(LCMH_QUOTE, one_cap)
+
+
+def test_a_misses_the_schedules_last_rows():
+    # Accepted miss: the 7% row has one capped row after it, the 10% row none.
+    for quote in (
+        "201%-300% of FPL Patient responsible for 7% of annual gross income",
+        "301% or greater of FPL Patient responsible for 10% of annual gross income",
+    ):
+        assert C.from_ryan_white_schedule(quote, LCMH_POLICY)
+        assert not R.from_ryan_white_schedule(quote, LCMH_POLICY)
+
+
+@pytest.mark.parametrize(
+    ("quote", "document"),
+    [
+        # The same policy's general tier table: only cross-references come before it.
+        ("Tier 1 138% or below $0.00", LCMH_POLICY),
+        # Ryan White named in the policy's body, no part heading (constructed wording).
+        (
+            "Patients at or below 200% FPL receive free care.",
+            "Patients enrolled in the Ryan White HIV/AIDS Program are presumed eligible. "
+            "Patients at or below 200% FPL receive free care.",
+        ),
+        # A cross-reference to the Ryan White attachment is no heading (constructed wording).
+        (
+            "Patients at or below 200% FPL receive free care.",
+            "HIV clinic patients have an annual cap under the Ryan White schedule (see Attachment "
+            "G). Patients at or below 200% FPL receive free care.",
+        ),
+        # A list of appendices naming Ryan White (constructed, ThedaCare's shape).
+        (
+            "Free care: Income is at or below 200% FPL, eligible for a 100% discount.",
+            "Appendix A- Discount definitions and table Appendix B- Ryan White schedule Appendix "
+            "C- 2026 AGB calculation VII. Statements A. ThedaCare will not discriminate against "
+            "any patient. Free care: Income is at or below 200% FPL, eligible for a 100% discount.",
+        ),
+        # The Ryan White attachment is followed by the next labelled part, the general scale.
+        (
+            "At or Below 200% of FPL Free Care",
+            LCMH_ATTACHMENT_G.replace(LCMH_QUOTE, "")
+            + "Sliding Fee Scale \nAttachment H \nAt or Below 200% of FPL Free Care",
+        ),
+        # Another program's appendix that is not Ryan White (Bellin, 520049, verbatim).
+        (
+            "Below 200% FPL are eligible to receive a 100% discount",
+            "Appendix 2 Revised Financial Assistance Discount Level This appendix is for Bellin "
+            "locations that are not participating in the NHSC program. Please see Appendix 2, Part "
+            "A for the discount levels for the locations that do participate in the NHSC. Discount "
+            "for eligible Bellin Hospital services: Applicants meeting asset threshold and with "
+            "household income: 1. Below 200% FPL are eligible to receive a 100% discount",
+        ),
+        # The quote is not in the document.
+        (LCMH_QUOTE, LCMH_TIER_TABLE),
+    ],
+)
+def test_a_keeps(quote, document):
+    assert not R.from_ryan_white_schedule(quote, document)
+
+
+# ---------------------------------------------------------------------------------------------
+# B. Both kinds of help in the lead-in (Monadnock, 301309: application fap-b1bea474a3145f93,
+#    policy fap-13c0ffea8e12971e)
+# ---------------------------------------------------------------------------------------------
+MONADNOCK_QUOTE = (
+    "Have gross household income including some assets at or below 400% of the current year’s "
+    "Federal Poverty Guidelines (see chart)."
+)
+MONADNOCK_APPLICATION = (
+    "10/2026 \n \nFINANCIAL ASSISTANCE ELIGIBILITY SUMMARY \nWHO CAN APPLY \n• The Financial "
+    "Assistance (FA) provides free or \ndiscounted care for those who have tried all \nother "
+    "payment options, and: \no Have gross household income including \nsome assets at or below "
+    "400% of the \ncurrent year’s Federal Poverty \nGuidelines (see chart).  \no Have insurance or "
+    "have visited our \nemergency department. \no Have submitted a properly completed \n"
+    "application within 8 months of the first \npost-discharge statement, that has not \ngone to "
+    "bad debt. \n"
+)
+MONADNOCK_POLICY_LEVELS = (
+    "Eligible patients with completed applications and reliable evidence will be granted for one "
+    "year at one of \ntwo levels of fee reduction based on gross (pre-taxes and deductions) "
+    "household income: level 1 (100% \ndiscount), or level 2 (55% discount); see Appendix D. \n"
+)
+
+
+def test_b_rejects_monadnock():
+    assert R.free_limit_under_both_kinds_lead_in(
+        MONADNOCK_QUOTE, Decimal("400"), MONADNOCK_APPLICATION, [MONADNOCK_POLICY_LEVELS]
+    )
+
+
+def test_b_needs_a_partial_band_somewhere():
+    # Accepted miss: the application alone names no partial band (the policy's 55% level does).
+    assert C.free_limit_under_both_kinds_lead_in(MONADNOCK_QUOTE, MONADNOCK_APPLICATION)
+    assert not R.free_limit_under_both_kinds_lead_in(
+        MONADNOCK_QUOTE, Decimal("400"), MONADNOCK_APPLICATION, []
+    )
+
+
+@pytest.mark.parametrize(
+    "band_above",
+    [
+        # Constructed: a band above the value in another of the hospital's documents.
+        "Patients between 401% and 500% of the Federal Poverty Guidelines receive a 20% discount.",
+        "Household income 401% - 500% of the FPL: 20% discount",
+        "Patients at or below 450% of the FPL may receive a discount.",
+    ],
+)
+def test_b_keeps_when_a_band_tops_the_value(band_above):
+    assert not R.free_limit_under_both_kinds_lead_in(
+        MONADNOCK_QUOTE, Decimal("400"), MONADNOCK_APPLICATION, [MONADNOCK_POLICY_LEVELS, band_above]
+    )
+
+
+def test_b_rejects_full_or_partial_lead_in():
+    # Constructed: the same shape with "full or partial" (its own partial band).
+    document = (
+        "You may receive full or partial financial assistance if you: o Have household income at "
+        "or below 300% of the Federal Poverty Guidelines. o Live in our service area."
+    )
+    quote = "Have household income at or below 300% of the Federal Poverty Guidelines."
+    assert R.free_limit_under_both_kinds_lead_in(quote, Decimal("300"), document, [document])
+
+
+@pytest.mark.parametrize(
+    ("quote", "value", "document"),
+    [
+        # Medina (360091, verbatim): the quote names free care itself.
+        (
+            "• If your annual family income is up to 250% of the FPG, you will receive free care",
+            "250",
+            "if you are eligible for financial assistance under our policy, you will receive free "
+            "or discounted assistance according to the following income criteria: • If your "
+            "annual family income is up to 250% of the FPG, you will receive free care, • if your "
+            "annual family income is between 251% and 400% of the FPG, you will receive care "
+            "discounted",
+        ),
+        # Sanford (430027, verbatim): "full or partial" lead-in, "full financial assistance".
+        (
+            "• A patient (or patient guarantor) with a household income of 225% or less of the "
+            "Federal Poverty Level (FPL) is eligible for full financial assistance.",
+            "225",
+            "a patient (whether uninsured or insured by a third party) is eligible to receive full "
+            "or partial financial assistance subject to the following criteria: • A patient (or "
+            "patient guarantor) with a household income of 225% or less of the Federal Poverty "
+            "Level (FPL) is eligible for full financial assistance.",
+        ),
+        # The lead-in sentence ends before the quote (constructed).
+        (
+            "Patients with household income at or below 200% of the FPL qualify.",
+            "200",
+            "The hospital provides free or discounted care. Patients with household income at or "
+            "below 200% of the FPL qualify.",
+        ),
+        # The lead-in names the free band after its "free or discounted" (constructed).
+        (
+            "Household income at or below 200% of the FPL",
+            "200",
+            "Free or discounted care is available as follows: Free care: Household income at or "
+            "below 200% of the FPL; Discounted care: 201% to 400% of the FPL",
+        ),
+        # A table row whose percentage follows the quote (constructed).
+        (
+            "0-200% of the FPL",
+            "200",
+            "Free or discounted care is available on this scale: 0-200% of the FPL 100% 201-300% "
+            "of the FPL 50%",
+        ),
+        # "Eligible for financial assistance" heads free bands too (Nebraska 281363's lead-in).
+        (
+            "to qualify as financially indigent, the patient must have a household income of "
+            "equal to or less than 150% of the federal poverty level",
+            "150",
+            "the following classes of individuals and categories of care are eligible for "
+            "financial assistance under this policy: a. financially indigent to qualify as "
+            "financially indigent, the patient must have a household income of equal to or less "
+            "than 150% of the federal poverty level",
+        ),
+        # The quote is not in the document.
+        (MONADNOCK_QUOTE, "400", "The Financial Assistance (FA) provides free or discounted care."),
+    ],
+)
+def test_b_keeps(quote, value, document):
+    assert not R.free_limit_under_both_kinds_lead_in(
+        quote, Decimal(value), document, [document, MONADNOCK_POLICY_LEVELS]
+    )
+
+
+# ---------------------------------------------------------------------------------------------
+# C. A web page's limit that the policy contradicts (Owensboro Health, 180004)
+# ---------------------------------------------------------------------------------------------
+OWENSBORO_FAQ_ID = "web-378082c0ab26ee03"
+OWENSBORO_FAQ = (
+    "Q. What income level qualifies?\nA. Incomes up to 300% of the federal poverty level are "
+    "eligible for 100% financial assistance. A minimum of 80% assistance is available for incomes "
+    "up to 400% of the federal poverty level.\nQ. How much co"
+)
+OWENSBORO_POLICY = (
+    "5. Complies with the Patient Responsibilities listed in Section III.E. \nUnder the Financial "
+    "Assistance Program, Uninsured Patients and Patients with a balance due after insurance that "
+    "\nhave a household income (including Assets such as checking or savings accounts) at or "
+    "below 400% of the Federal \nPoverty Guidelines are eligible for 100% assistance. \nIf a "
+    "patient seeking care (other than on an emergency basis) is covered by a plan with which OHI "
+    "is not an in- \nnetwork provider, then the Patient will be informed that OHI is out of "
+    "network."
+)
+
+
+def test_c_reads_100_percent_assistance():
+    assert R.free_care_limits_stated_c(OWENSBORO_POLICY) == {Decimal("400")}
+
+
+def test_c_rejects_owensboro_faq():
+    assert R.policy_contradicts_web_limit(
+        OWENSBORO_FAQ_ID, Decimal("300"), [OWENSBORO_POLICY], OWENSBORO_FAQ
+    )
+
+
+def test_c_needs_the_page_to_name_the_policys_limit():
+    # Accepted miss: a page that names only its own 300 (constructed from the verbatim FAQ).
+    page = OWENSBORO_FAQ.replace(
+        " A minimum of 80% assistance is available for incomes up to 400% of the federal poverty "
+        "level.",
+        "",
+    )
+    assert C.policy_contradicts_web_limit(OWENSBORO_FAQ_ID, Decimal("300"), [OWENSBORO_POLICY])
+    assert not R.policy_contradicts_web_limit(
+        OWENSBORO_FAQ_ID, Decimal("300"), [OWENSBORO_POLICY], page
+    )
+
+
+OUTER_BANKS_PAGE = (
+    "Patients will qualify for 100% assistance based on the following key criteria:\nIncome "
+    "below 200% of the federal poverty guidelines based on family size"
+)
+
+
+@pytest.mark.parametrize(
+    ("source_id", "value", "policies"),
+    [
+        # The Outer Banks Hospital (341324): the limit is quoted from ECU Health's policy, never
+        # held against the hospital's older web page.
+        ("fap-397b98dc222ad68d", Decimal("300"), [OUTER_BANKS_PAGE]),
+        # The policy agrees with the page.
+        (OWENSBORO_FAQ_ID, Decimal("400"), [OWENSBORO_POLICY]),
+        # A hedged "up to 100% assistance" names no free-care limit (decision B; constructed).
+        (
+            OWENSBORO_FAQ_ID,
+            Decimal("300"),
+            [
+                "Patients with income at or below 400% of the Federal Poverty Guidelines may be "
+                "eligible for up to 100% assistance."
+            ],
+        ),
+        # Cost sharing waived is no free band (constructed, Lima's shape).
+        (
+            OWENSBORO_FAQ_ID,
+            Decimal("300"),
+            [
+                "Insured patients at or below 400% of the Federal Poverty Guidelines receive 100% "
+                "assistance with co-pays and deductibles."
+            ],
+        ),
+        # The policy names no free-care limit.
+        (
+            OWENSBORO_FAQ_ID,
+            Decimal("300"),
+            ["A sliding scale of discounted charges is available up to 450% of the FPL."],
+        ),
+        # The policy names the value among its limits.
+        (
+            OWENSBORO_FAQ_ID,
+            Decimal("300"),
+            [
+                "Patients at or below 300% of the FPL receive free care; patients at 301% to 400% "
+                "of the FPL receive an 80% discount."
+            ],
+        ),
+        # No policy at all.
+        (OWENSBORO_FAQ_ID, Decimal("300"), []),
+        # Two stored policies, the older one disagreeing, the current one agreeing (constructed).
+        (
+            OWENSBORO_FAQ_ID,
+            Decimal("300"),
+            [
+                OWENSBORO_POLICY,
+                "Patients at or below 300% of the Federal Poverty Guidelines are eligible for 100% "
+                "assistance.",
+            ],
+        ),
+    ],
+)
+def test_c_keeps(source_id, value, policies):
+    # The page names 300 and 400, so each case is kept by the diagnosis's own conditions.
+    assert not R.policy_contradicts_web_limit(source_id, value, policies, OWENSBORO_FAQ)
+
+
+# The skeptic's false positive, verbatim: Cape Fear Valley Health System's policy
+# (fap-dcd1ac5a6c7aa5c1) and its web page (web-d2c67f8bfff0fbae), NC 340028, 340071, 340188,
+# 341315. The bracketed "100% assistance" sentence follows the 200% sentence and runs on, under
+# verify._SENTENCES, into the discount band "between 201% and 400%".
+CAPE_FEAR_ID = "web-d2c67f8bfff0fbae"
+CAPE_FEAR_QUOTE = (
+    "Charity (indigent) - household income that is equal to or less than 200% of the Federal "
+    "Poverty Guidelines."
+)
+CAPE_FEAR_POLICY = (
+    "Definitions: \nCharity (Indigent) means household income that is equal to or less than 200% "
+    "of the Federal \nPoverty Guidelines.  (Qualifying applicants will receive 100% assistance "
+    "with their hospital \nobligation.) \n \nDiscount means a sliding scale reduction in patient "
+    "balances when household income is between \n201% and 400% of the federal poverty "
+    "guidelines.  The discount will be between 25% and 75%. \n"
+)
+CAPE_FEAR_PAGE = (
+    "Charity (indigent) - household income that is equal to or less than 200% of the Federal "
+    "Poverty Guidelines. (Qualifying applicants will receive 100% assistance with their hospital "
+    "obligation.)\nDiscount - a sliding scale reduction in patient balances when household income "
+    "is between 201% and 500% of the federal poverty guidelines. The discount will be between 25% "
+    "and 75%."
+)
+
+
+def test_c_splits_after_a_closing_bracket():
+    assert C.free_care_limits_stated_c(CAPE_FEAR_POLICY) == {Decimal("400")}
+    assert Decimal("400") not in R.free_care_limits_stated_c(CAPE_FEAR_POLICY)
+
+
+def test_c_keeps_cape_fear_valley():
+    assert C.policy_contradicts_web_limit(CAPE_FEAR_ID, Decimal("200"), [CAPE_FEAR_POLICY])
+    assert not R.policy_contradicts_web_limit(
+        CAPE_FEAR_ID, Decimal("200"), [CAPE_FEAR_POLICY], CAPE_FEAR_PAGE
+    )
+
+
+# ---------------------------------------------------------------------------------------------
+# The skeptic's constructed wordings, through the rule functions alone (no atlas).
+# ---------------------------------------------------------------------------------------------
+TEXT_CASES = [
+    case
+    for case in CASES
+    if not any(isinstance(text, dict) for text in [case["doc"], case["web_doc"], *(case["policies"] or [])])
+]
+# The one wording the skeptic found still held after narrowing (C20): a county-resident
+# "100% assistance" sentence whose 400 equals the page's own discount ceiling, while the policy's
+# general free sentence ("owe nothing") is unread. A hold for the admin, never a written value.
+RESIDUAL = {"C20"}
+# Constructed true positives the narrowings miss because they lack the documents' own supporting
+# text: a tiered cap (A13, A14), a partial band (B17, B21), a page band (C15). Accepted.
+ACCEPTED_MISSES = {"A13", "A14", "B17", "B21", "C15"}
+
+
+def _fires(case):
+    value = Decimal(case["value"])
+    if case["rule"] == "A":
+        return R.from_ryan_white_schedule(case["quote"], case["doc"])
+    if case["rule"] == "B":
+        return R.free_limit_under_both_kinds_lead_in(case["quote"], value, case["doc"], [case["doc"]])
+    return R.policy_contradicts_web_limit("web-0000000000000001", value, case["policies"], case["web_doc"])
+
+
+def _param(case):
+    marks = []
+    if case["id"] in RESIDUAL:
+        marks.append(pytest.mark.xfail(strict=True, reason="residual hold the skeptic accepted"))
+    return pytest.param(case, id=case["id"], marks=marks)
+
+
+@pytest.mark.parametrize("case", [_param(c) for c in TEXT_CASES if c["expect"] == "keep"])
+def test_edge_wording_kept(case):
+    assert not _fires(case)
+
+
+@pytest.mark.parametrize("case", [pytest.param(c, id=c["id"]) for c in TEXT_CASES if c["expect"] == "reject"])
+def test_edge_true_positive(case):
+    assert _fires(case) is (case["id"] not in ACCEPTED_MISSES)
+
+
+# ---------------------------------------------------------------------------------------------
+# The same wordings through today's verify_sheet and verify_sheet_revised (atlas copy): a
+# wrongly rejected field is one today's verifier accepts and the revised one rejects.
+# ---------------------------------------------------------------------------------------------
+@needs_atlas
+@pytest.mark.parametrize("case", [_param(c) for c in CASES if c["expect"] == "keep"])
+def test_edge_wording_kept_by_the_verifier(case):
+    from harness import outcome, verdicts
+
+    today, revised = verdicts(case)
+    assert today is None  # each wording is a field today's verifier accepts
+    assert outcome(case, today, revised) == "kept"
+
+
+@needs_atlas
+@pytest.mark.parametrize("case", [pytest.param(c, id=c["id"]) for c in CASES if c["expect"] == "reject"])
+def test_edge_true_positive_by_the_verifier(case):
+    from harness import outcome, verdicts
+
+    today, revised = verdicts(case)
+    expected = "MISS" if case["id"] in ACCEPTED_MISSES else "caught"
+    assert outcome(case, today, revised) == expected
+
+
+# ---------------------------------------------------------------------------------------------
+# The stored sheets (atlas copy): the flagged three and Owensboro's two sisters are rejected and
+# held; the skeptic's Cape Fear rebuild and the draft's 341324 are kept.
+# ---------------------------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def stored():
+    if not ATLAS.exists():
+        pytest.skip("no atlas copy")
+    from common import all_sheets, as_model, hospital_texts
+
+    return {s["ccn"]: (s, as_model(s["body"]), hospital_texts(s)) for s in all_sheets()}
+
+
+FREE = "eligibility.free_care_max_fpl"
+HITS = {
+    "190060": R.OTHER_PROGRAM_SCHEDULE_REASON,
+    "301309": R.FREE_LIMIT_BOTH_KINDS_REASON,
+    "180004": R.WEB_LIMIT_CONTRADICTED_REASON,
+    "180038": R.WEB_LIMIT_CONTRADICTED_REASON,
+    "180070": R.WEB_LIMIT_CONTRADICTED_REASON,
+}
+
+
+@pytest.mark.parametrize("ccn", sorted(HITS))
+def test_stored_hit(stored, ccn):
+    from waive.atlas.pipeline import drop_fields
+    from waive.atlas.publish import decide_status
+    from waive.atlas.verify import verify_sheet
+
+    s, sheet, texts = stored[ccn]
+    assert s["status"] == "published"
+    assert FREE not in dict(verify_sheet(sheet, texts).rejected)
+    report = R.verify_sheet_revised(sheet, texts)
+    assert dict(report.rejected).get(FREE) == HITS[ccn]
+    withdrawn = drop_fields(sheet, [path for path, _ in report.rejected])
+    holds = [reason for _, reason in report.rejected if R.holds_the_sheet(reason, report.accepted)]
+    assert decide_status(withdrawn, [], holds).value == "held"
+
+
+@pytest.mark.parametrize("ccn", ["340028", "340071", "340188", "341315"])
+def test_stored_cape_fear_rebuild_kept(stored, ccn):
+    """The skeptic's false positive: a rebuild quoting the page's correct 200 (which the policy
+    also states) passes today's verifier; the diagnosis's C held it, the revised C keeps it."""
+    from waive.atlas.schema import ProcedureSheet
+    from waive.atlas.verify import verify_sheet
+
+    s, _, texts = stored[ccn]
+    body = copy.deepcopy(s["body"])
+    body["eligibility"]["free_care_max_fpl"] = {
+        "value": "200", "layer": "documented", "quote": CAPE_FEAR_QUOTE, "source_id": CAPE_FEAR_ID,
+        "checked_on": "2026-10-24", "confidence": 1.0, "support_count": 0,
+    }
+    sheet = ProcedureSheet.model_validate(body)
+    assert FREE not in dict(verify_sheet(sheet, texts).rejected)
+    assert C.policy_contradicts_web_limit(
+        CAPE_FEAR_ID, Decimal("200"), C.policy_texts_for(sheet, texts, CAPE_FEAR_ID)
+    )
+    assert FREE not in dict(R.verify_sheet_revised(sheet, texts).rejected)
+
+
+def test_stored_341324_kept(stored):
+    s, sheet, texts = stored["341324"]
+    assert FREE not in dict(R.verify_sheet_revised(sheet, texts).rejected)

@@ -2,11 +2,12 @@
 # Publish main to the public repository without the private atlas data.
 #
 # The atlas data (everything under data/, the atlas, Eve, audit, website-check and wording
-# reports, and the audit flag dumps) lives only in the private repository (origin,
-# Fluffy-SHIBAINU/waive-data). This script clones main into a temporary folder, removes those
-# paths from every commit, checks that none is left anywhere in the history, runs the tests on
-# the result, and pushes it to the public repository. The rewrite is deterministic, so a later
-# run gives the same commits for the same history and the push fast-forwards.
+# reports, and any JSON, JSONL or CSV dump under docs/superpowers/plans) lives only in the
+# private repository (origin, Fluffy-SHIBAINU/waive-data). This script clones main into a
+# folder under var/, removes those paths from every commit, checks that none is left anywhere
+# in the history, runs the tests on the result, and pushes it to the public repository. The
+# rewrite is deterministic, so a later run gives the same commits for the same history and
+# the push fast-forwards.
 #
 #   scripts/publish_public.sh            # push to https://github.com/Fluffy-SHIBAINU/waive
 #   scripts/publish_public.sh --dry-run  # everything but the push
@@ -20,10 +21,11 @@ PRIVATE_PATHS=(
   'docs/reports/free-care-wording-*'
   'docs/reports/publication-audit*'
   'docs/reports/website-check-*'
-  'docs/superpowers/plans/*/flags.json'
-  'docs/superpowers/plans/*/audit-2-flags.json'
+  'docs/superpowers/plans/*.json'
+  'docs/superpowers/plans/*.jsonl'
+  'docs/superpowers/plans/*.csv'
 )
-LEAK='^(data/|docs/reports/(atlas-|eve-atlas-|free-care-wording-|publication-audit|website-check-)|docs/superpowers/plans/[^/]+/(audit-2-)?flags\.json$)'
+LEAK='^(data/|docs/reports/(atlas-|eve-atlas-|free-care-wording-|publication-audit|website-check-)|docs/superpowers/plans/.*\.(json|jsonl|csv)$)'
 
 ROOT="$(git rev-parse --show-toplevel)"
 # A fixed folder under var/ (not committed): the log filter redacts tracebacks whose file paths

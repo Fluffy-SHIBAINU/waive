@@ -1,0 +1,37 @@
+"""Optional skip-only guard on top of narrow_s2: skip a band sentence when the sentence before it
+is a scope heading (exhibit/addendum/appendix/attachment, or 'applies to'). Measured; read-only."""
+import sys, re, sqlite3
+A720 = "/private/tmp/claude-501/-Users-grey-Desktop-dev-eventhorizon/b529e6d4-a357-482a-ba81-d6830b9a174d/scratchpad/waive/a720"
+S2 = A720 + "/asset-test/skeptic2"
+sys.path[:0] = [A720, S2]
+import narrow_s2 as n
+from narrow_s2 import r
+from waive.atlas.verify import normalize, verify_sheet
+from atlas_load import latest_sheets, documents_for, as_model
+HEAD = re.compile(r"\b(?:exhibit|addendum|appendix|attachment)\b|\bappl(?:y|ies) (?:only )?to\b")
+def band_h(text, state=None):
+    sents = r._SENTENCE.split(normalize(text)); keep = set(n.band_exemptions(text, state))
+    return [s for i, s in enumerate(sents) if s in keep and not (i and HEAD.search(sents[i-1]))]
+def prob_h(q, v, d, st):
+    if n.asset_waiver_for_clinics_only(q, v, d): return "A"
+    if v and (band_h(q, st) or band_h(d, st)): return "B"
+    return "-"
+import edges_new as e
+for cid, v, q, d, exp, st in e.CASES + e.VARIANTS:
+    a = n.asset_test_problem(q, v, d, st); la = "A" if a == r.ASSET_CLINIC_WAIVER_REASON else "B" if a else "-"
+    b = prob_h(q, v, d, st)
+    if la != b: print("changes", cid.split()[0], la, "->", b, "expected", exp)
+hits = {}
+for s in latest_sheets():
+    a = s["body"]["eligibility"].get("asset_test")
+    if not a or a.get("layer") == "reported": continue
+    docs = documents_for(s["body"]); m = as_model(s["body"])
+    if "eligibility.asset_test" not in verify_sheet(m, docs).accepted: continue
+    x = prob_h(a.get("quote") or "", bool(a["value"]), docs.get(a.get("source_id") or "", ""), m.hospital.state)
+    if x != "-": hits[s["ccn"]] = x
+print("latest hits", len(hits))
+con = sqlite3.connect(f"file:{A720}/atlas.db?mode=ro", uri=True)
+tot = lost = 0
+for sid, text in con.execute("select id, text from source_docs"):
+    a, b = n.band_exemptions(text), band_h(text); tot += len(set(a)); lost += len(set(a) - set(b))
+print("doc band sentences", tot, "skipped by guard", lost)

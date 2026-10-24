@@ -1,0 +1,134 @@
+"""Revised rule (task 7.20.x, pattern "insured-agb"): insured_patients_covered=true quoted from
+the amounts-generally-billed cap written in other words, narrowed as the skeptic asked.
+
+Owensboro Health Muhlenberg (180004, KY) published insured_patients_covered=true from the plain
+language summary's "you will not be personally responsible for paying more than the amount we
+generally bill patients having insurance coverage for the same care." The insured patients there
+are the group the price is measured against, not people the policy helps. The 7.17 rules miss it
+(_AGB_CLAUSE wants "amounts generally billed" spelled out; _PRICE_CAP_CLAUSE wants "pay" or
+"billed" as its own word, and the quote says "paying" and "bill").
+
+The diagnosis rule (candidate.py) is kept as it was: TRUE values only, find the benchmark span
+(_AGB_BENCHMARK), cut it, reject with AGB_CAP_REASON when no _INSURED_WORDS hit is left. The
+skeptic's two guards are added. Each one only makes the rule fire less:
+
+G1, comparison word. A benchmark span counts only when the quote, from its start up to the word
+    "generally" in that span, holds a comparison word: more, greater, higher, less, exceed*,
+    limit*, equal, equivalent, "discounted to", "reduced to". The check includes the words inside
+    the span, so "an amount equal to that generally charged to insured patients" still counts.
+    This keeps a quote where the benchmark phrase is what the help is applied to, not a price
+    comparison ("Financial assistance may be applied to the amounts we generally bill patients
+    with insurance once their claims have been processed").
+G2, one clause. The rule fires only when normalize(quote).strip() has no internal boundary:
+    "." or ";" followed by more text, the " || " join, a bullet "•", or the 7.17 _CAP_TAIL joints
+    ", and|but|while|however|although". A quote with several clauses is left to today's chain,
+    because another clause may name insured patients in words _INSURED_WORDS does not list
+    (health plan, insurer, third-party payer, coverage, cost-sharing).
+
+Because the quote is one clause (G2), "from its start" in G1 is the start of that clause.
+
+The skeptic's optional G3 (keep the field when another payer word is left after the cut) is NOT
+applied: it was offered as "not recommended", since it loses two real cap sentences (JTDMH,
+MUSC) to avoid a shape found in no document.
+
+Placement: inside insured_field_problem (src/waive/atlas/verify.py:733-753), at the end of the
+`if value:` branch, replacing `return None` on line 752:
+
+        if _insured_only_in_agb_cap_clause(text):
+            return AGB_CAP_REASON
+        return None
+
+That is after the INSURED_REASON test, as the diagnosis said, and also after the payment-terms
+and no-insurance tests, so every reason the chain gives today keeps its label and the rule only
+adds rejections. It is the order the diagnosis and the skeptic measured (today's chain first,
+then the new test). Placed straight after INSURED_REASON instead, the result is the same on
+every stored quote (checked in rescan_revised.py). verify_sheet's existing branch
+(verify.py:2116-2119) records the reason. Not an income field, so the sheet is never held;
+withdraw_rejected republishes it without the field. The rule never writes a value.
+"""
+
+import re
+
+from waive.atlas.verify import (
+    AGB_CAP_REASON,
+    _INSURED_WORDS,
+    insured_field_problem,
+    normalize,
+)
+
+# Unchanged from candidate.py. Who the amount is billed to, when that group is insured patients:
+# "insured patients", "commercially insured individuals", "patients having (commercial) insurance
+# (coverage)", "individuals who have insurance", "those who have health insurance", "patients that
+# have insurance coverage", "those individuals covered under an insurance plan".
+_INSURED_GROUP = (
+    r"(?:(?:commercially |privately )?insured (?:patients?|individuals?|persons?|people|members)"
+    r"|(?:(?:those|all|other) )?(?:patients?|individuals?|persons?|people|those)"
+    r" (?:who have|who are covered by|having|with|that have|covered (?:by|under))"
+    r" (?:an? |any )?(?:health |commercial |private |medical )?(?:insurance|insurers?)"
+    r"(?: (?:coverage|plans?))?)"
+)
+# Unchanged from candidate.py. "amount(s)"/"average" and at most three words, or "those"/"that"
+# right before "generally", then "generally bill(s|ed)" or "generally charge(s|d)", an optional
+# "by the hospital", "to", and the insured group. The span ends with the group.
+_AGB_BENCHMARK = re.compile(
+    r"(?:\b(?:amounts?|average)\b(?: [\w'&-]+){0,3}?|\b(?:those|that)) generally "
+    r"(?:bill|bills|billed|charge|charges|charged)\b"
+    r"(?: by (?:the |a |each |our )?[\w'&-]+(?: [\w'&-]+)?)??"
+    r" (?:to )?" + _INSURED_GROUP + r"\b"
+)
+# G1: the words that make the benchmark a price comparison ("not more than", "cannot exceed",
+# "limited to", "equal to", "discounted to").
+_COMPARISON = re.compile(
+    r"\b(?:more|greater|higher|less|exceed\w*|limit\w*|equal|equivalent|discounted to|reduced to)\b"
+)
+# G2: a sentence or clause boundary inside the quote: "." or ";" followed by more text, the
+# " || " join of several spans, a bullet, or the 7.17 _CAP_TAIL joints.
+_CLAUSE_BOUNDARY = re.compile(
+    r"[.;](?=\s+\S)|\s\|\|\s|•|,\s*(?:and|but|while|however|although)\b"
+)
+
+
+def _comparison_spans(text: str) -> list[re.Match]:
+    """The benchmark spans in a one-clause quote that a comparison word introduces (G1): the
+    comparison word sits between the start of the quote and the span's "generally"."""
+    spans = []
+    for m in _AGB_BENCHMARK.finditer(text):
+        generally = m.start() + m.group(0).find(" generally")
+        if _COMPARISON.search(text, 0, generally):
+            spans.append(m)
+    return spans
+
+
+def _insured_only_in_agb_cap_clause(text: str) -> bool:
+    """Whether a normalised, one-clause quote's insured words all sit in the comparison group of
+    an amounts-generally-billed cap ("not ... more than the amount we generally bill patients
+    having insurance coverage"), which prices care for whoever qualifies against insured patients
+    and says nothing about whether insured patients may apply."""
+    text = text.strip()
+    if _CLAUSE_BOUNDARY.search(text):
+        return False  # G2: several clauses go to today's chain
+    spans = _comparison_spans(text)
+    if not spans:
+        return False  # no benchmark, or a benchmark with no comparison word (G1)
+    rest = text
+    for m in reversed(spans):
+        rest = rest[: m.start()] + " " + rest[m.end():]
+    return _INSURED_WORDS.search(rest) is None
+
+
+def agb_cap_clause_problem(quote: str, value: bool, document_text: str | None = None) -> str | None:
+    """The revised check on its own: AGB_CAP_REASON when a TRUE insured_patients_covered value
+    stands only on the comparison group of a one-clause AGB cap, or None. The document text is
+    not needed: the defect is in what the quote says."""
+    if not value:
+        return None
+    text = normalize(quote).strip()
+    if _INSURED_WORDS.search(text) is None:
+        return None  # the existing INSURED_REASON test already rejects it
+    return AGB_CAP_REASON if _insured_only_in_agb_cap_clause(text) else None
+
+
+def insured_field_problem_revised(quote: str, value: bool) -> str | None:
+    """insured_field_problem as it would read with the revised rule in place: today's reasons
+    first (so the rule only adds rejections and keeps every current label), then the new test."""
+    return insured_field_problem(quote, value) or agb_cap_clause_problem(quote, value)

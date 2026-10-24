@@ -1,0 +1,35 @@
+"""Optional hardening, each piece only narrows the revised rule: (H1) more G2 joints (any bullet
+glyph, a newline in the raw quote, ':' or ' - ' followed by text, ', so'); (H2) variant spellings
+of words _INSURED_WORDS already counts (out of pocket with spaces / U+2010 / a space after the
+hyphen, 'co pay(s|ments)' with a space or U+2010) keep the field when left after the cut.
+Checks it keeps every catch (180004, the 16 document segments, the 69 fragments, the revised
+CAUGHT tests) and what it does to the new edges."""
+import sys, re, json
+A = "/private/tmp/claude-501/-Users-grey-Desktop-dev-eventhorizon/b529e6d4-a357-482a-ba81-d6830b9a174d/scratchpad/waive/a720"
+sys.path[:0] = [A, A + "/insured-agb", A + "/insured-agb/skeptic2"]
+import waive.atlas.verify as V
+import revised as R
+H1 = re.compile(r"[•●▪◦■➢·]|:\s+\S|\s-\s|,\s*so\b")
+H2 = re.compile(r"\bout[\s\-‐]+of[\s\-‐]+pocket\b|\bco[\s‐]pay\w*|\bco‐insurance\b")
+def hardened(quote, value):
+    if not value: return None
+    if "\n" in quote: return None
+    text = V.normalize(quote).strip()
+    if V._INSURED_WORDS.search(text) is None: return None
+    if H1.search(text): return None
+    if not R._insured_only_in_agb_cap_clause(text): return None
+    rest = text
+    for m in reversed(R._comparison_spans(text)): rest = rest[:m.start()] + " " + rest[m.end():]
+    if H2.search(rest): return None
+    return V.AGB_CAP_REASON
+F = "If OH determines that you are eligible for financial assistance, you will not be personally responsible for paying more than the amount we generally bill patients having insurance coverage for the same care."
+assert hardened(F, True)
+segs = json.load(open(A + "/insured-agb/skeptic2/docscan_out.json"))
+lost = [s["seg"][:90] for s in segs if not hardened(s["seg"], True)]
+print("doc segments still caught:", len(segs) - len(lost), "/", len(segs), "lost:", lost)
+from tests_revised import CAUGHT  # noqa
+print("revised CAUGHT still caught:", sum(bool(hardened(q, True)) for q in CAUGHT), "/", len(CAUGHT))
+from edges2 import EDGES  # noqa  (prints its table once on import)
+print()
+for label, want, q in EDGES:
+    print(f"{label:52s} want={want:6s} revised={'rej' if R.agb_cap_clause_problem(q, True) else 'keep':4s} hardened={'rej' if hardened(q, True) else 'keep'}")

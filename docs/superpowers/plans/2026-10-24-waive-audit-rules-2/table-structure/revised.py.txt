@@ -1,0 +1,278 @@
+"""Revised predicates for discount tables read with the wrong structure (scratch; not repo code).
+
+Pattern group: eligibility.discount_tiers read from a table whose layout the sheet got wrong.
+This is the diagnosis (candidate.py) after the skeptic's review:
+
+T1  tiers_split_by_balance(quote, tiers, document_text=None)            KEPT, NARROWED (A B C D F)
+    Columbus Community Hospital / Prairie Ridge Health (521338, WI). The table has one column
+    per bill size ("$ 1 - 1000 | $ 1001 - 3500 | $ 3501 - 10,000 | $ 10,000+") and the sheet
+    published the first column as the one discount of each income band.
+
+T1g tiers_split_by_balance_grid(quote, tiers, document_text=None)       OPTIONAL, NARROWED
+    The same columns over a grid of sub-rows per band: Henry Mayo Newhall (050624, CA), a
+    one-off left to the owner by audit 1 and task 7.17. Adopting it holds that sheet, which is
+    the owner's call.
+
+T2  horizontal_rows_misaligned                                           DROPPED (unsafe)
+    Madison Valley (271329, MT) goes to the owner as a manual re-cite: a merged cell (one 25%
+    spanning two income columns) has text identical to its error, so no mechanical narrowing
+    separates the two (skeptic, narrowed_t2.py, t2_dup.py).
+
+Both kept predicates only reject the field; neither writes a value. BALANCE_COLUMNS_REASON is
+proposed as a holding reason (verify.HOLDING_REASONS): once the table goes, 521338 would publish
+"free care to 200%" alone and tell a family of 4 at $90,000 "not_eligible", where the table
+gives it 60-100%.
+
+The narrowing, from the skeptic's verdict (code it checked: skeptic/narrowed.py t1_f, t1g_f,
+dollar_columns_f; this module is the same logic written out in one place):
+(A) Inside the quote the header is read only up to the first band row that has cells: walk the
+    row labels in order and stop at the first one followed by a percentage cell. Past that
+    point a run of dollar amounts is a row's own cells (incomes, fees), not a column header.
+(B) Every head is a range "$a - $b" with a < b, or an open bound. An open-low bound ("<",
+    "under", "less than", "below", "up to") may only be the first head and an open-high bound
+    (">", "over", "above", "$a+", "and over", "or more") only the last. A bare amount is never
+    a head. Each head starts at or above where the one before it ends (Tomah and Henry Mayo
+    share their endpoints, so equal counts).
+(C) The header sits right above a row label: a band ("201% - 250%"), "N% or less/greater",
+    "<N%" or "over N%"; a bare percentage never counts. Each label form is matched on its own
+    (overlaps allowed), so "$1,000 and over 0% - 200%" still reads the header before the band.
+    The document look-back applies only when the quote starts with such a label.
+(D) The first head starts at or below $1,000 (a range whose low end is at most $1,000, or an
+    open-low head of at most $1,000): a scale of bill sizes, so the reason's "size of bill"
+    stays true. Income bands for a family size and asset grids from $10,000 are not read.
+(F) No words between the header and the label (the diagnosis allowed up to three).
+T1g also counts only the first unbroken run of percentages after the band's label, not every
+percentage up to the next range label, so a trailing note ("over 400% 0% 0% ... AGB 38%") is
+not counted as sub-rows.
+"""
+
+import re
+from decimal import Decimal
+
+from waive.atlas.schema import DiscountTier
+from waive.atlas.verify import _ROW_LABEL, normalize
+
+BALANCE_COLUMNS_REASON = "the table gives each income band a different discount for each size of bill"
+
+# ---------------------------------------------------------------------------------------------
+# The dollar header
+# ---------------------------------------------------------------------------------------------
+
+# A dollar column head: "$ 1 - 1000", "$ 1001 - 3500", "$ 10,000+", "<$1,000", ">$100,000",
+# "over $500", "$5,000 and above".
+_DOLLAR = r"\$ ?\d[\d,]*(?:\.\d\d)?"
+_DOLLAR_HEAD = (
+    rf"(?:(?:over|above|under|below|up to|less than|more than|greater than|[<>≤≥]=?) ?)?{_DOLLAR}"
+    rf"(?: ?(?:-|to|through|thru) ?\$? ?\d[\d,]*(?:\.\d\d)?| ?\+| (?:and|or) "
+    r"(?:over|above|more|up|greater|higher))?"
+)
+_DOLLAR_HEADS = re.compile(_DOLLAR_HEAD)
+# F: two or more heads side by side, with nothing but spaces between them, ending the text it
+# is searched in (the text right before a row label).
+_DOLLAR_HEADER = re.compile(rf"(?:{_DOLLAR_HEAD})(?: (?:{_DOLLAR_HEAD}))+(?= ?$)")
+
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d\d)?")
+_OPEN_LOW = re.compile(r"^(?:under|below|up to|less than|<=?|≤)")
+_OPEN_HIGH = re.compile(
+    r"^(?:over|above|more than|greater than|>=?|≥)|\+$| (?:and|or) (?:over|above|more|up|greater|higher)$"
+)
+_RANGE = re.compile(r" ?(?:-|to|through|thru) ?\$? ?\d")
+FIRST_HEAD_MAX = Decimal(1000)
+LOOK_BACK_CHARS = 300
+
+
+def _head_bounds(head: str) -> tuple[str, Decimal | None, Decimal | None] | None:
+    """A head as (kind, low, high): ("low", None, b) for "<$b", ("high", a, None) for "$a+",
+    ("range", a, b) for "$a - $b", or None for a bare amount, which is never a head (B)."""
+    numbers = [Decimal(n.replace(",", "")) for n in _NUMBER.findall(head)]
+    if _OPEN_LOW.search(head):
+        return ("low", None, numbers[0])
+    if _OPEN_HIGH.search(head):
+        return ("high", numbers[0], None)
+    if len(numbers) == 2 and _RANGE.search(head):
+        return ("range", numbers[0], numbers[1])
+    return None
+
+
+def heads_tile(header: str) -> bool:
+    """Whether the heads of a header row tile a scale of bill sizes from at most $1,000 (B, D):
+    each a range (low < high) or an open bound (open-low first only, open-high last only), each
+    starting at or above where the one before ends, the first starting at or below $1,000."""
+    heads = [_head_bounds(head.strip()) for head in _DOLLAR_HEADS.findall(header)]
+    if len(heads) < 2 or any(head is None for head in heads):
+        return False
+    for i, (kind, low, high) in enumerate(heads):
+        if kind == "low" and i != 0:
+            return False
+        if kind == "high" and i != len(heads) - 1:
+            return False
+        if kind == "range" and not low < high:
+            return False
+    for (_, _, high), (_, low, _) in zip(heads, heads[1:], strict=False):
+        if low < high:
+            return False
+    kind, low, high = heads[0]
+    return (high if kind == "low" else low) <= FIRST_HEAD_MAX
+
+
+def _dollar_header(before: str) -> int:
+    """How many dollar heads end `before` as one tiling header row (0 when none do)."""
+    header = _DOLLAR_HEADER.search(before.rstrip())
+    if header is None or not heads_tile(header.group(0)):
+        return 0
+    return len(_DOLLAR_HEADS.findall(header.group(0)))
+
+
+# ---------------------------------------------------------------------------------------------
+# Row labels and row cells
+# ---------------------------------------------------------------------------------------------
+
+# C: the row labels a header may sit right above, each form matched on its own.
+_LABEL_FORMS = (
+    re.compile(r"(?<![\d.])\d{1,3} ?%? ?(?:-|to|through|thru) ?\d{2,3} ?%"),
+    re.compile(
+        r"(?<![\d.$,])\d{1,3} ?% (?:or|and) (?:less|below|under|lower|greater|more|above|over|higher)\b"
+    ),
+    re.compile(
+        r"(?:[<>≤≥]=?|\bup to|\bover|\babove|\bbelow|\bunder|\bless than|\bgreater than) ?\d{1,3} ?%"
+    ),
+)
+# A band label ("201% - 250%", "201 - 400%", "0% to 200%"): where a band's block ends.
+_ANY_BAND_LABEL = _LABEL_FORMS[0]
+# What may follow a band label before its cells: "101 - 150% of FPL 60% 65% ...".
+_LABEL_UNIT = re.compile(
+    r" (?:of (?:the )?)?(?:fpl|fpg|fpig|federal poverty (?:level|guidelines?)|poverty (?:level|guidelines?))\b"
+)
+# One cell of a row: a percentage right after the previous cell.
+_CELL = re.compile(r" ?(\d{1,3}(?:\.\d+)?) ?%")
+# A percentage that starts the next row's label instead: "301% - 350%", "200% or less".
+_STARTS_A_LABEL = re.compile(
+    r" ?(?:-|to\b|through\b|thru\b) ?\d"
+    r"| (?:or|and) (?:less|greater|more|above|below|under|over|higher|lower)\b"
+)
+# T1g: the first unbroken run of percentages after a band's label.
+_RUN = re.compile(r"(?<![\d.$,])\d{1,3}(?:\.\d+)? ?%(?: \d{1,3}(?:\.\d+)? ?%)*")
+_RUN_CELL = re.compile(r"(\d{1,3}(?:\.\d+)?) ?%")
+
+
+def _labels(text: str) -> list[re.Match[str]]:
+    """Every row label in the text, all forms, in order of position (C)."""
+    return sorted((m for form in _LABEL_FORMS for m in form.finditer(text)), key=lambda m: m.start())
+
+
+def _label_has_cells(text: str, label: re.Match[str]) -> bool:
+    """Whether a percentage cell follows the label (past an optional "of FPL"): the label starts
+    a row with cells (A)."""
+    at = label.end()
+    if unit := _LABEL_UNIT.match(text, at):
+        at = unit.end()
+    cell = _CELL.match(text, at)
+    return bool(cell) and not _STARTS_A_LABEL.match(text, cell.end())
+
+
+def _band_label(text: str, tier: DiscountTier) -> re.Match[str] | None:
+    """The tier's own band label in a normalized table ("201% - 250%" for 200-250), or None."""
+    low, high = int(tier.min_fpl_exclusive), int(tier.max_fpl_inclusive)
+    for start in (low + 1, low):
+        label = re.search(_ROW_LABEL.format(low=start, high=high), text)
+        if label is not None:
+            return label
+    return None
+
+
+def row_cells(text: str, tier: DiscountTier) -> list[Decimal] | None:
+    """The percentages that follow the tier's own band label, one after another, up to the next
+    row's label ("351% - 400% 57% 57% 65% 100%" gives 57, 57, 65, 100), or None when no row
+    carries the tier's band as its label."""
+    label = _band_label(text, tier)
+    if label is None:
+        return None
+    at = label.end()
+    if unit := _LABEL_UNIT.match(text, at):
+        at = unit.end()
+    cells: list[Decimal] = []
+    while (cell := _CELL.match(text, at)) and not _STARTS_A_LABEL.match(text, cell.end()):
+        cells.append(Decimal(cell.group(1)))
+        at = cell.end()
+    return cells
+
+
+def first_run_cells(text: str, tier: DiscountTier) -> list[Decimal] | None:
+    """T1g: the first unbroken run of percentages between the tier's band label and the next
+    band label (Henry Mayo's three net-asset sub-rows of eight cells read as one run of 24), or
+    None when no row carries the tier's band as its label."""
+    label = _band_label(text, tier)
+    if label is None:
+        return None
+    following = _ANY_BAND_LABEL.search(text, label.end())
+    run = _RUN.search(text[label.end() : following.start() if following else len(text)])
+    return [Decimal(n) for n in _RUN_CELL.findall(run.group(0))] if run else []
+
+
+# ---------------------------------------------------------------------------------------------
+# T1 and T1g
+# ---------------------------------------------------------------------------------------------
+
+
+def dollar_columns(text: str, document_text: str | None = None) -> int:
+    """How many bill-size columns head the normalized quoted table: a tiling header row of
+    dollar heads (B, D) ending right before a row label (C, F), read only up to the first label
+    whose row has cells (A); or, when the quote starts with a row label, the same header right
+    before the quote in the document (the 300 characters before it)."""
+    for label in _labels(text):
+        if (heads := _dollar_header(text[: label.start()])) >= 2:
+            return heads
+        if _label_has_cells(text, label):
+            break  # A: past the first row with cells, dollar runs are that row's own cells
+    if document_text is not None:
+        source = normalize(document_text)
+        at = source.find(text[:80])
+        if at > 0 and any(form.match(text) for form in _LABEL_FORMS):
+            return _dollar_header(source[max(0, at - LOOK_BACK_CHARS) : at])
+    return 0
+
+
+def tiers_split_by_balance(
+    quote: str, tiers: list[DiscountTier], document_text: str | None = None
+) -> bool:
+    """Whether the quoted table gives each income band one discount per bill-size column: a
+    header row of two or more dollar heads that tile a scale of bills from at most $1,000 sits
+    right above the table's first row (dollar_columns), and a stored tier's own row holds
+    exactly one percentage per head, not all the same. One percentage per band then holds one
+    column only, and the reader's bill decides which: Columbus Community Hospital (521338)
+    published 70/60/57/57, the "$ 1 - 1000" column, from a table whose "$ 10,000+" column gives
+    100% in every band from 201% to 400%.
+
+    A row whose percentages are all the same ("200% or Less 100% 100% 100% 100%") does not
+    depend on the bill. Income amounts by family size are not a header: they sit inside or after
+    the rows (A), do not tile from $1,000 or less (B, D), or end a table before the quote that
+    does not start at a row label (C)."""
+    text = normalize(quote)
+    heads = dollar_columns(text, document_text)
+    if heads < 2:
+        return False
+    for tier in tiers:
+        cells = row_cells(text, tier)
+        if cells and len(cells) == heads and len(set(cells)) >= 2:
+            return True
+    return False
+
+
+def tiers_split_by_balance_grid(
+    quote: str, tiers: list[DiscountTier], document_text: str | None = None
+) -> bool:
+    """OPTIONAL (T1g; no flagged sheet needs it): the same bill-size columns over a grid whose
+    income bands each hold several sub-rows: the first unbroken run of percentages after a
+    stored band's label holds a whole number (two or more) of rows of one percentage per head,
+    not all the same. Henry Mayo Newhall (050624) published 75% for 201-400% from three
+    net-asset rows by eight "Discount from Total Charges" columns ("<$1,000" to ">$100,000")
+    holding 75%, 100% and 50%; its header is in the document just before the quote."""
+    text = normalize(quote)
+    heads = dollar_columns(text, document_text)
+    if heads < 2:
+        return False
+    for tier in tiers:
+        cells = first_run_cells(text, tier)
+        if cells and len(cells) >= 2 * heads and len(cells) % heads == 0 and len(set(cells)) >= 2:
+            return True
+    return False

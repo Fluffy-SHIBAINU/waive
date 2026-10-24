@@ -1,0 +1,431 @@
+"""Revised rules for free-care limits read from the wrong source (task 7.20.1, after the skeptic's
+review; scratch, not repo code). The diagnosis's three rules (candidate.py), each narrowed exactly
+as the skeptic asked. Each only rejects a field (and may hold the sheet); none writes a value.
+
+  A. 190060 Lake Charles Memorial: free care to 200% read from Attachment G, the Ryan White CARE
+     Act annual-cap schedule for HIV clinic patients.
+     Narrowing: the quoted row must be followed, within 200 characters, by at least two caps
+     "N% of ... income" (the program's tiered statutory annual cap).
+                                                        -> from_ryan_white_schedule
+  B. 301309 Monadnock: free care to 400% read from a bullet whose own lead-in gives the 400% cutoff
+     to "free or discounted care".
+     Narrowing: (ii) some document of the hospital names a partial band, and (iii) no document of
+     the hospital names an income band above the value.
+                                                        -> free_limit_under_both_kinds_lead_in
+  C. 180004 Owensboro Muhlenberg (and 180038, 180070): free care to 300% quoted from a web FAQ
+     while policy 100-317 says "at or below 400% ... are eligible for 100% assistance".
+     Narrowing: (1) the widened reading also splits sentences after a period that closes a
+     bracket (".)"); (2) the web page itself names one of the policies' limits.
+                                                        -> policy_contradicts_web_limit
+
+All matching runs on normalize()d text, as verify.py's rules do. verify_sheet_revised is
+verify.verify_sheet with the three branches inserted where the port would put them (a simulation,
+built from the repo's own source at run time; nothing in the repository is changed). Run from
+/Users/grey/Desktop/dev/nebius_hackathon with `uv run --frozen python`.
+"""
+
+from __future__ import annotations
+
+import inspect
+import re
+import sys
+from collections.abc import Collection, Iterable, Mapping
+from decimal import Decimal
+
+from waive.atlas import verify as _verify
+from waive.atlas.schema import ProcedureSheet, SourceKind
+from waive.atlas.verify import (
+    _COST_SHARING,
+    _FPL_WORDS,
+    _FREE_IN_PLAIN_WORDS,
+    _FREE_MARKERS,
+    _FREE_SENTENCE,
+    _FREE_WORDING,
+    _HEDGED_UP_TO_FULL,
+    SPAN_SEPARATOR,
+    _poverty_text,
+    _tied_percents,
+    assistance_limits_stated,
+    free_care_limits_stated,
+    normalize,
+    states_the_poverty_line,
+)
+
+
+def _first_span(quote: str) -> str:
+    """The quote's first span, normalized (a stitched quote is placed by where it starts)."""
+    spans = [span.strip() for span in quote.split(SPAN_SEPARATOR) if span.strip()]
+    return normalize(spans[0]) if spans else ""
+
+
+def _occurrences(needle: str, text: str) -> list[int]:
+    """Every start of `needle` in `text` (both normalized)."""
+    found: list[int] = []
+    at = text.find(needle) if needle else -1
+    while at != -1:
+        found.append(at)
+        at = text.find(needle, at + 1)
+    return found
+
+
+# =============================================================================================
+# A. A free-care limit read from the policy's Ryan White schedule (190060).
+# =============================================================================================
+OTHER_PROGRAM_SCHEDULE_REASON = (
+    "quote is from the policy's Ryan White HIV schedule, not its financial assistance rules"
+)
+_RYAN_WHITE = re.compile(r"\bryan white\b")
+# The part's own text is about the program: its name again, or the patients it serves.
+_RYAN_WHITE_BODY = re.compile(r"\bryan white\b|\bhiv\b")
+# A labelled part of a policy: "Attachment G", "Appendix C", "Exhibit 2", "Addendum IV". Not a
+# numbered clause ("Appendix 2.1").
+_PART_LABEL = re.compile(
+    r"\b(?:attachment|appendix|exhibit|addendum) (?:[a-z]|\d{1,2}|[ivx]{2,4})\b(?![.\-]?\d)"
+)
+# A label that only points at a part ("see Attachment I", "(Attachment E)", "found in Appendix
+# 2.") rather than heading it.
+_REFERENCE_BEFORE = re.compile(
+    r"(?:\(|\b(?:see|in|per|under|to|refer to|listed in|found in|and|or|on|at|of|with|from))\s*$"
+)
+_REFERENCE_AFTER = re.compile(r"\s*[.),;]")
+# How far back the part's heading may be: Lake Charles Memorial's row sits 3,300 characters into
+# Attachment G.
+PART_CHARS = 6000
+# How close to its label a part's title is: "Ryan White CARE Act Eligibility Attachment G" (title
+# first) or "Appendix C - Ryan White Part C Sliding Fee Schedule" (label first).
+PART_TITLE_CHARS = 80
+# The Ryan White annual cap on charges (Public Health Service Act section 2617(c)) is tiered by
+# income: 5%, 7% or 10% of annual gross income. A schedule of charges under the program states
+# those tiers in the rows below its free row; a hospital's own sliding scale, or a state law's one
+# cap ("25% of family income", Illinois), does not. Lake Charles Memorial: "201%-300% of FPL
+# Patient responsible for 7% of annual gross income 301% or greater of FPL Patient responsible
+# for 10% of annual gross income".
+_INCOME_CAP = re.compile(r"\b\d{1,2} ?(?:%|percent) of (?:[\w']+ ){0,3}income\b")
+CAP_CHARS = 200
+MIN_INCOME_CAPS = 2
+
+
+def _part_heading_before(text: str, at: int) -> re.Match[str] | None:
+    """The last label within PART_CHARS before `at` that heads a part rather than points at one."""
+    start = max(0, at - PART_CHARS)
+    heads = [
+        match
+        for match in _PART_LABEL.finditer(text, start, at)
+        if _REFERENCE_BEFORE.search(text, max(0, match.start() - 16), match.start()) is None
+        and _REFERENCE_AFTER.match(text, match.end()) is None
+    ]
+    return heads[-1] if heads else None
+
+
+def _part_title(text: str, head: re.Match[str], at: int) -> str:
+    """The words next to a part's label, never reaching past the label before it, the label after
+    it or the quote: in a list of appendices ("Appendix B - Ryan White ... Appendix C - AGB") the
+    title before Appendix C's label is Appendix B's title, so the part's body must name the program
+    too (from_ryan_white_schedule)."""
+    labels = list(_PART_LABEL.finditer(text, max(0, head.start() - PART_TITLE_CHARS), at))
+    before = [m for m in labels if m.end() <= head.start()]
+    after = [m for m in labels if m.start() >= head.end()]
+    left = max([head.start() - PART_TITLE_CHARS, 0, *(m.end() for m in before)])
+    right = min([head.end() + PART_TITLE_CHARS, at, *(m.start() for m in after)])
+    return text[left : head.start()] + " " + text[head.end() : right]
+
+
+def _income_caps_follow(text: str, end: int) -> bool:
+    """Whether the CAP_CHARS after `end` state the program's tiered cap: at least two caps "N% of
+    ... income" (the next rows of a Ryan White schedule of charges)."""
+    return len(_INCOME_CAP.findall(text, end, end + CAP_CHARS)) >= MIN_INCOME_CAPS
+
+
+def from_ryan_white_schedule(quote: str, document_text: str) -> bool:
+    """Whether every place the document holds the quote is a row of the policy's Ryan White
+    schedule of charges: the last part heading before it (an attachment, appendix, exhibit or
+    addendum label within 6,000 characters that is not a cross-reference) has "Ryan White" in its
+    title, the part's text from that heading to the quote names Ryan White or HIV, and the 200
+    characters after the quote's first span state the program's tiered annual cap (two caps "N%
+    of ... income"). Lake Charles Memorial (190060) published free care to 200% from "At or Below
+    200% of FPL Free Care (no fees from patient required)", the first row of Attachment G, the
+    annual cap on charges for HIV patients at its outpatient HIV clinics, followed by "... 7% of
+    annual gross income ... 10% of annual gross income"; under the policy's own tier table only
+    Tier 1 (138% or below) pays $0. A Ryan White program named in the policy's body, a
+    cross-reference to its attachment, its entry in a list of appendices, or a general schedule
+    after it with no tiered cap is no row of the program's schedule. It misses a Ryan White row
+    with fewer than two capped rows after it (the schedule's last rows), which is accepted."""
+    first = _first_span(quote)
+    text = normalize(document_text)
+    places = _occurrences(first[:80], text)
+    if not places:
+        return False
+    for at in places:
+        head = _part_heading_before(text, at)
+        if head is None:
+            return False
+        if _RYAN_WHITE.search(_part_title(text, head, at)) is None:
+            return False
+        if _RYAN_WHITE_BODY.search(text, head.end(), at) is None:
+            return False
+        if not _income_caps_follow(text, at + len(first)):
+            return False
+    return True
+
+
+# =============================================================================================
+# B. A free-care limit read from a cutoff its lead-in gives to free and discounted care (301309).
+# =============================================================================================
+FREE_LIMIT_BOTH_KINDS_REASON = (
+    "the quote's lead-in gives this limit to free and discounted care alike, not to free care"
+)
+# One cutoff for both kinds of help, named as such: "free or discounted care", "full or partial
+# assistance". Not "eligible for financial assistance": that lead-in heads free bands as often as
+# ceilings ("are eligible for financial assistance under this policy: a. Financially Indigent").
+_BOTH_KINDS_OF_HELP = re.compile(r"\bfree or (?:discounted|reduced|low[- ]?cost)\b|\bfull or partial\b")
+LEAD_IN_CHARS = 250
+# The lead-in ends where the sentence before it ends; a list's colon and its bullets stay in.
+_LEAD_SENTENCE_END = re.compile(r"(?<=[.;!?])\s")
+# What follows the quote in a table row: "0-200% FPL 100%", "... Free".
+FOLLOW_CHARS = 60
+# (ii) A partial band: help below 100% (Monadnock's "level 2 (55% discount)"), partial help, a
+# sliding scale. With no partial band in any of the hospital's documents, a cutoff for "free or
+# discounted care" is the free limit itself (a one-tier policy using the 501(r) phrase).
+_PARTIAL_BAND = re.compile(
+    r"\b[1-9]\d?(?:\.\d+)? ?(?:%|percent) (?:discount|reduction|assistance|write[- ]?off|charity|adjustment)\b"
+    r"|\b(?:discount|reduction|assistance|adjustment) of [1-9]\d?(?:\.\d+)? ?(?:%|percent)"
+    r"|\bpartial (?:discount|assistance|charity|financial assistance|write[- ]?off)\b"
+    r"|\bsliding (?:fee|scale)\b"
+)
+# (iii) The tops of the income bands a document names: the upper end of a percentage range
+# ("201% - 300%", "from 201% to 400%"), "between 201% and 300%", and every percentage tied to the
+# poverty level. B's claim is that the value is the ceiling for any help; a band above it
+# disproves the claim.
+_RANGE_TOP = re.compile(r"(?<![\d.$])(\d{2,3})(?:\.\d+)? ?% ?(?:-|–|to|and) ?(\d{2,3})(?:\.\d+)? ?%")
+_BETWEEN = re.compile(
+    r"\bbetween (\d{2,3})(?:\.\d+)? ?(?:%|percent)? (?:and|to) (\d{2,3})(?:\.\d+)? ?(?:%|percent)"
+)
+
+
+def _names_free_care(plain: str) -> bool:
+    """Whether normalized text says, in any of the verifier's wordings, that care is free."""
+    return (
+        _FREE_SENTENCE.search(plain) is not None
+        or _FREE_WORDING.search(plain) is not None
+        or _FREE_MARKERS.search(plain) is not None
+        or _FREE_IN_PLAIN_WORDS.search(plain) is not None
+        or states_the_poverty_line(plain)
+    )
+
+
+def names_partial_band(document_text: str) -> bool:
+    """Whether a document names help below 100% (a discount, partial help, a sliding scale)."""
+    return _PARTIAL_BAND.search(normalize(document_text)) is not None
+
+
+def band_tops(document_text: str) -> set[Decimal]:
+    """Every percentage tied to the poverty level and every top of a percentage range a document
+    names, anywhere in it."""
+    text = normalize(document_text)
+    tops = {number for number, _ in _tied_percents(_poverty_text(text))}
+    tops |= {Decimal(match.group(2)) for match in _RANGE_TOP.finditer(text)}
+    tops |= {Decimal(match.group(2)) for match in _BETWEEN.finditer(text)}
+    return tops
+
+
+def _under_both_kinds_lead_in(quote: str, document_text: str) -> bool:
+    """The diagnosis's B (candidate.free_limit_under_both_kinds_lead_in), unchanged: the quote
+    names no free care, and everywhere the document holds it the lead-in (250 characters, cut at
+    the previous sentence) says "free or discounted|reduced|low-cost" or "full or partial", names
+    no free care besides, and the 60 characters after the quote name none either."""
+    plain = _first_span(quote)
+    if not plain or _names_free_care(normalize(quote)):
+        return False
+    text = normalize(document_text)
+    places = _occurrences(plain[:80], text)
+    if not places:
+        return False
+    for at in places:
+        lead = _LEAD_SENTENCE_END.split(text[max(0, at - LEAD_IN_CHARS) : at])[-1]
+        if _BOTH_KINDS_OF_HELP.search(lead) is None:
+            return False
+        rest = _BOTH_KINDS_OF_HELP.sub(" ", lead)
+        if _FREE_SENTENCE.search(rest) or _FREE_MARKERS.search(rest):
+            return False
+        end = at + len(plain)
+        if _names_free_care(text[end : end + FOLLOW_CHARS]):
+            return False
+    return True
+
+
+def free_limit_under_both_kinds_lead_in(
+    quote: str, value: Decimal | str, document_text: str, hospital_texts: Iterable[str] = ()
+) -> bool:
+    """Whether a free-care quote that says nothing about free care is, everywhere the document
+    holds it, a bullet or clause of a lead-in that gives one cutoff to free and discounted care
+    alike (_under_both_kinds_lead_in), and the hospital's documents (the field's own and
+    `hospital_texts`, verify_sheet's `documents`) back that reading: (ii) at least one names a
+    partial band, so a cutoff for both kinds is not simply the free limit, and (iii) none names an
+    income band above the value, so the value can be the ceiling for any help. Monadnock (301309)
+    published free care to 400% from "Have gross household income including some assets at or
+    below 400% of the current year's Federal Poverty Guidelines (see chart)", the first bullet
+    under "The Financial Assistance (FA) provides free or discounted care for those who have tried
+    all other payment options, and:"; its policy grants "level 1 (100% discount), or level 2 (55%
+    discount); see Appendix D", which is not stored, and no document names a band above 400.
+    It misses a ceiling bullet at a hospital whose documents name no partial band, which is
+    accepted."""
+    if not _under_both_kinds_lead_in(quote, document_text):
+        return False
+    texts = [document_text, *hospital_texts]
+    if not any(names_partial_band(text) for text in texts):
+        return False
+    return not any(top > Decimal(value) for text in texts for top in band_tops(text))
+
+
+# =============================================================================================
+# C. A free-care limit quoted from a web page that the hospital's policy contradicts (180004).
+# =============================================================================================
+# free_care_limits_stated reads "100% financial assistance" but not Owensboro Health's "eligible
+# for 100% assistance", so its policy named no free-care limit and the FAQ's 300 stood. The
+# widened reading adds that wording, never hedged ("up to 100% assistance"; "may ... up to 100%",
+# decision B) and never about cost sharing ("100% assistance with co-pays").
+_HUNDRED_PERCENT_ASSISTANCE = re.compile(r"(?<!up to )(?<!up to a )\b100 ?(?:%|percent) assistance\b")
+# verify._SENTENCES, but a sentence also ends after a period that closes a bracket: Cape Fear
+# Valley's "... 200% of the Federal Poverty Guidelines. (Qualifying applicants will receive 100%
+# assistance with their hospital obligation.) Discount means ... between 201% and 400% ..." is
+# three sentences, and the "100% assistance" one names no poverty level.
+_SENTENCES_C = re.compile(r"(?<=[.;])\)?\s+|\n{2,}|•|▪")
+
+
+def free_care_limits_stated_c(document_text: str) -> set[Decimal]:
+    """free_care_limits_stated, plus the poverty-level percentages of each sentence that gives
+    "100% assistance" (not hedged, not about co-pays, co-insurance or deductibles), sentences
+    split also after ".)"."""
+    found = set(free_care_limits_stated(document_text))
+    for sentence in _SENTENCES_C.split(normalize(document_text)):
+        if _FPL_WORDS.search(sentence) is None or _HUNDRED_PERCENT_ASSISTANCE.search(sentence) is None:
+            continue
+        if _HEDGED_UP_TO_FULL.search(sentence) or _COST_SHARING.search(sentence):
+            continue
+        found.update(number for number, _ in _tied_percents(_poverty_text(sentence)))
+    return found
+
+
+WEB_LIMIT_CONTRADICTED_REASON = (
+    "the free-care limit is quoted from a web page; the hospital's policy states another"
+)
+
+
+def _doc_class(source_id: str) -> str:
+    """The class a source id carries (`<class>-<sha16>`: scout.source_id_for, or Eve's ids through
+    eve_import): "web" for a page of the hospital's website, "fap" for its policy, "application",
+    "summary", "billing". Read from the prefix itself: refresh.doc_class_of maps "web" to "fap"."""
+    return source_id.split("-", 1)[0]
+
+
+def page_limits(web_text: str) -> set[Decimal]:
+    """The poverty-level percentages a web page names: every one tied to the poverty level, and
+    those its sentences about the hospital's own help name (assistance_limits_stated)."""
+    return {number for number, _ in _tied_percents(_poverty_text(web_text))} | assistance_limits_stated(
+        web_text
+    )
+
+
+def policy_contradicts_web_limit(
+    source_id: str, value: Decimal | str, policy_texts: list[str], web_text: str
+) -> bool:
+    """Whether a free-care limit quoted from a page of the hospital's website (class "web") is
+    contradicted by the hospital's policies (class "fap"): some policy's free-care sentences,
+    "100% assistance" included, name limits, no policy that names one names `value`, and the page
+    itself (`web_text`, the field's own document) names one of the policies' limits, so the two
+    describe one scale and disagree only on where full help stops. Owensboro Health's FAQ (180004,
+    180038, 180070) says "Incomes up to 300% of the federal poverty level are eligible for 100%
+    financial assistance. A minimum of 80% assistance is available for incomes up to 400% of the
+    federal poverty level"; policy 100-317, effective 1/6/26, says "at or below 400% of the
+    Federal Poverty Guidelines are eligible for 100% assistance". A policy that names no free-care
+    limit contradicts nothing; a value quoted from the policy itself is never held against a web
+    page (The Outer Banks Hospital, 341324); Cape Fear Valley's bracketed "(... 100% assistance
+    ...)" after its 200% sentence names no limit (340028, 340071, 340188, 341315)."""
+    if _doc_class(source_id) != "web":
+        return False
+    value = Decimal(value)
+    # Every policy that names a limit must disagree: an older stored policy beside the current
+    # one that agrees with the page contradicts nothing.
+    named = [limits for text in policy_texts if (limits := free_care_limits_stated_c(text))]
+    if not named or any(value in limits for limits in named):
+        return False
+    return bool(set().union(*named) & page_limits(web_text))
+
+
+def policy_texts_for(
+    sheet: ProcedureSheet,
+    documents: Mapping[str, str],
+    own_source_id: str,
+    set_aside: Mapping[str, str] | None = None,
+) -> list[str]:
+    """The texts of the sheet's policies (class "fap", the hospital's web documents), the field's
+    own and any set-aside document left out, as verify_sheet would gather them."""
+    set_aside = set_aside or {}
+    return [
+        documents[source.id]
+        for source in sheet.sources
+        if source.kind is SourceKind.HOSPITAL_WEB
+        and _doc_class(source.id) == "fap"
+        and source.id != own_source_id
+        and source.id in documents
+        and source.id not in set_aside
+    ]
+
+
+# =============================================================================================
+# The port, simulated: verify.verify_sheet with the three branches inserted (A right after the
+# income_limit_problem branch; B and C after full_help_band_above, before
+# quotes_assistance_ceiling), and the holds the port adds.
+# =============================================================================================
+HOLDING_REASONS = (*_verify.HOLDING_REASONS, WEB_LIMIT_CONTRADICTED_REASON)
+HOLDING_BESIDE_A_TABLE_REASONS = (*_verify.HOLDING_BESIDE_A_TABLE_REASONS, OTHER_PROGRAM_SCHEDULE_REASON)
+TIERS_PATH = "eligibility.discount_tiers"
+
+_ANCHOR_A = '        elif path == "eligibility.free_care_max_fpl" and not _free_limit_stated('
+_ANCHOR_BC = '        elif path == "eligibility.free_care_max_fpl" and quotes_assistance_ceiling('
+_BRANCH_A = (
+    '        elif path in INCOME_LIMIT_PATHS and _R.from_ryan_white_schedule(cited.quote or "", text):\n'
+    "            report.rejected.append((path, _R.OTHER_PROGRAM_SCHEDULE_REASON))\n"
+)
+_BRANCH_BC = (
+    '        elif path == "eligibility.free_care_max_fpl" and _R.free_limit_under_both_kinds_lead_in(\n'
+    '            cited.quote or "", cited.value, text, documents.values()\n'
+    "        ):\n"
+    "            report.rejected.append((path, _R.FREE_LIMIT_BOTH_KINDS_REASON))\n"
+    '        elif path == "eligibility.free_care_max_fpl" and _R.policy_contradicts_web_limit(\n'
+    '            cited.source_id or "",\n'
+    "            cited.value,\n"
+    '            _R.policy_texts_for(sheet, documents, cited.source_id or "", set_aside),\n'
+    "            text,\n"
+    "        ):\n"
+    "            report.rejected.append((path, _R.WEB_LIMIT_CONTRADICTED_REASON))\n"
+)
+
+
+def _build_verify_sheet_revised():
+    source = inspect.getsource(_verify.verify_sheet)
+    if source.count(_ANCHOR_A) != 1 or source.count(_ANCHOR_BC) != 1:
+        raise RuntimeError("verify_sheet changed: the insertion anchors are not unique")
+    source = source.replace(_ANCHOR_A, _BRANCH_A + _ANCHOR_A)
+    source = source.replace(_ANCHOR_BC, _BRANCH_BC + _ANCHOR_BC)
+    namespace = dict(vars(_verify))
+    namespace["_R"] = sys.modules[__name__]
+    exec(compile(source, "<verify_sheet_revised>", "exec"), namespace)  # noqa: S102
+    return namespace["verify_sheet"]
+
+
+verify_sheet_revised = _build_verify_sheet_revised()
+
+
+def holds_the_sheet(reason: str, kept: Collection[str]) -> bool:
+    """pipeline._holds_the_sheet with the port's holds: WEB_LIMIT_CONTRADICTED_REASON always,
+    OTHER_PROGRAM_SCHEDULE_REASON while the discount table stays; FREE_LIMIT_BOTH_KINDS_REASON
+    only drops the field, as CEILING_REASON does."""
+    return reason in HOLDING_REASONS or (reason in HOLDING_BESIDE_A_TABLE_REASONS and TIERS_PATH in kept)
+
+
+NEW_REASONS = {
+    "A": OTHER_PROGRAM_SCHEDULE_REASON,
+    "B": FREE_LIMIT_BOTH_KINDS_REASON,
+    "C": WEB_LIMIT_CONTRADICTED_REASON,
+}

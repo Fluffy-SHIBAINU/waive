@@ -1,0 +1,98 @@
+"""Skeptic 2: revised T1 / T1g (revised.py) with three more narrowings, each tried alone and
+together. Scratch only; reuses revised.py's helpers unchanged.
+
+G  The header sits over a row, not over a band row: the row label right after the header has
+   percentages of its own before the next row label (in-quote and look-back alike). A band row
+   ("0% - 200% 201% - 250% 251% - 300%", a horizontal table or a vertical one extracted column by
+   column) has none, so the dollar run before it is another row of that table (X1, X3, X4).
+H  The stored percentage is one of its own row's cells (T1: row_cells; T1g: the first run): the
+   sheet read that row. Otherwise the stored tiers come from another table in the quote (X8).
+D2 The first head, when a range, also ends at or below $10,000: annual income bands from $0
+   ("$0 - $31,300", "$0.00 - $108,300") are not bill sizes (X5, the reviser's residual, R2).
+"""
+import re, sys
+from decimal import Decimal
+HERE = "/private/tmp/claude-501/-Users-grey-Desktop-dev-eventhorizon/b529e6d4-a357-482a-ba81-d6830b9a174d/scratchpad/waive/a720"
+import importlib.util
+_spec = importlib.util.spec_from_file_location("revised_original", HERE + "/table-structure/revised.py")
+rv = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(rv)
+BALANCE_COLUMNS_REASON, _DOLLAR_HEADER, _DOLLAR_HEADS, _LABEL_FORMS, _RUN = (
+    rv.BALANCE_COLUMNS_REASON, rv._DOLLAR_HEADER, rv._DOLLAR_HEADS, rv._LABEL_FORMS, rv._RUN)
+_head_bounds, _label_has_cells, _labels, LOOK_BACK_CHARS = rv._head_bounds, rv._label_has_cells, rv._labels, rv.LOOK_BACK_CHARS
+row_cells, first_run_cells, heads_tile_rv = rv.row_cells, rv.first_run_cells, rv.heads_tile
+from waive.atlas.verify import normalize
+
+FIRST_HEAD_TOP_MAX = Decimal(10000)
+FLAGS = {"G": True, "H": True, "D2": True}
+
+
+def heads_tile(header):
+    if not heads_tile_rv(header):
+        return False
+    if FLAGS["D2"]:
+        kind, low, high = _head_bounds(_DOLLAR_HEADS.findall(header)[0].strip())
+        if kind == "range" and high > FIRST_HEAD_TOP_MAX:
+            return False
+    return True
+
+
+def _dollar_header(before):
+    header = _DOLLAR_HEADER.search(before.rstrip())
+    if header is None or not heads_tile(header.group(0)):
+        return 0
+    return len(_DOLLAR_HEADS.findall(header.group(0)))
+
+
+def _row_of_its_own(text, label):
+    """G: percentages between the label and the next row label (any form)."""
+    nxt = next((m for m in _labels(text) if m.start() >= label.end()), None)
+    return _RUN.search(text[label.end(): nxt.start() if nxt else len(text)]) is not None
+
+
+def dollar_columns(text, document_text=None):
+    for label in _labels(text):
+        if (heads := _dollar_header(text[: label.start()])) >= 2:
+            if FLAGS["G"] and not _row_of_its_own(text, label):
+                return 0
+            return heads
+        if _label_has_cells(text, label):
+            break
+    if document_text is not None:
+        source = normalize(document_text)
+        at = source.find(text[:80])
+        if at > 0 and any(form.match(text) for form in _LABEL_FORMS):
+            heads = _dollar_header(source[max(0, at - LOOK_BACK_CHARS): at])
+            if heads >= 2 and FLAGS["G"]:
+                first = min((m for m in _labels(text) if m.start() == 0), key=lambda m: -m.end(), default=None)
+                if first is None or not _row_of_its_own(text, first):
+                    return 0
+            return heads
+    return 0
+
+
+def tiers_split_by_balance(quote, tiers, document_text=None):
+    text = normalize(quote)
+    heads = dollar_columns(text, document_text)
+    if heads < 2:
+        return False
+    for tier in tiers:
+        cells = row_cells(text, tier)
+        if cells and len(cells) == heads and len(set(cells)) >= 2 and (
+            not FLAGS["H"] or Decimal(tier.discount_percent) in cells
+        ):
+            return True
+    return False
+
+
+def tiers_split_by_balance_grid(quote, tiers, document_text=None):
+    text = normalize(quote)
+    heads = dollar_columns(text, document_text)
+    if heads < 2:
+        return False
+    for tier in tiers:
+        cells = first_run_cells(text, tier)
+        if cells and len(cells) >= 2 * heads and len(cells) % heads == 0 and len(set(cells)) >= 2 and (
+            not FLAGS["H"] or Decimal(tier.discount_percent) in cells
+        ):
+            return True
+    return False

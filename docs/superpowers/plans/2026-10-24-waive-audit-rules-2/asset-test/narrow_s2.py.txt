@@ -1,0 +1,110 @@
+"""Second skeptic's narrowing of revised.py (proposal; read-only scratch).
+
+Clause A, three changes:
+  A1  sentences, not spans: the quote is split on " || " and then into sentences (clause B's
+      splitter). At least one sentence must be an NHSC waiver (A2), and EVERY other sentence must
+      name no asset, savings, resources, net worth, income or eligibility word. So "Assets are not
+      considered in determining eligibility under this policy. Asset testing is also not
+      required ... for NHSC facilities." stays (N01), and so does a joined quote whose other span
+      is the hospital's own statement in words _ASSET_NEGATED does not know ("Eligibility is
+      determined by household income and family size only", "does not perform an asset test",
+      "We do not ask about savings": N02, V02a, V02b). ThedaCare's second sentence ("Patients
+      will not be denied based on ability to qualify for ... Medicaid") names none of them.
+  A2  an NHSC waiver sentence: matches _ASSET_NEGATED, the program object follows that negation
+      within the same clause (no , ; : between them), and no hospital word. So "Assets are not
+      considered ..., in keeping with the sliding fee requirements for NHSC sites" stays (N03).
+      The cost: a program-first waiver ("For NHSC sites, asset testing is not required", N04)
+      is no longer caught; no stored document words it that way.
+Clause B, three changes:
+  B1  "-", ")" and "]" are no longer list marks (only "o", "4."/"4", "a.", bullets): a dash or a
+      parenthesis is a label separator ("Professional fees - assets ...", "Medicaid pending - ").
+  B2  the scope words and Medicaid are checked on the FULL lead (sentence start to the
+      exemption), not only after the last list mark.
+  B3  the text before the last list mark must not end with ":" (a heading introducing a list:
+      "Physician Practice Sliding Fee Program: o Assets ...").
+  B4  "proof of assets" counts only with IRMC's "does not apply": "Proof of assets is not required
+      for ... ; applicants must still list all assets" waives a document, not the test. The only
+      "proof of assets ... not" wording in the 4,587 stored documents is IRMC/ACMH's.
+Everything else is revised.py unchanged (imported)."""
+import importlib.util, re, sys
+_spec = importlib.util.spec_from_file_location(
+    "revised_orig", "/private/tmp/claude-501/-Users-grey-Desktop-dev-eventhorizon/b529e6d4-a357-482a-ba81-d6830b9a174d/scratchpad/waive/a720/asset-test/revised.py")
+r = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(r)
+from waive.atlas.verify import _ASSET_NEGATED, SPAN_SEPARATOR, normalize
+
+ASSET_CLINIC_WAIVER_REASON = r.ASSET_CLINIC_WAIVER_REASON
+ASSET_INCOME_BAND_REASON = r.ASSET_INCOME_BAND_REASON
+_CLAUSE_BREAK = re.compile(r"[,;:]")
+
+
+_OTHER_WORDS = re.compile(
+    r"\bassets?\b|\bresources\b|\bsavings\b|\bnet worth\b|\bmeans[- ]test|\bincome\b|\beligib"
+)
+
+
+def _nhsc_waiver_sentence(s):
+    m = _ASSET_NEGATED.search(s)
+    if not m or r._HOSPITAL.search(s):
+        return False
+    obj = r._PROGRAM_OBJECT.search(s, m.start())
+    return bool(obj) and not _CLAUSE_BREAK.search(s[m.end(): obj.start()])      # A2
+
+
+def asset_waiver_for_clinics_only(quote, value, document=""):
+    if value:
+        return False
+    sentences = [x for span in quote.split(SPAN_SEPARATOR)
+                 for x in r._SENTENCE.split(normalize(span)) if x.strip()]    # A1
+    waivers = [x for x in sentences if _nhsc_waiver_sentence(x)]
+    others = [x for x in sentences if x not in waivers]
+    return bool(waivers) and not any(_OTHER_WORDS.search(x) for x in others)
+
+
+_LIST_MARK = re.compile(r"(?<!\S)(?:o|\d+\.?|[a-z]\.)(?=\s)|[•▪]")         # B1
+_BARE = r._BARE.replace("proof of assets|", "")                              # B4
+_EXEMPT = (
+    rf"(?<![a-z])proof of assets\s+(?:does|do)\s+not\s+apply\b|"
+    rf"(?<![a-z]){_BARE}\s+(?:(?:will|shall|does|do|is|are)\s+)?not\s+(?:be\s+)?"
+    r"(?:considered|counted|used|required|applicable|apply|applied|reviewed|evaluated"
+    r"|taken into account)\b"
+    r"|\bnot\s+(?:perform|conduct|require|use|consider)\s+(?:an?\s+)?(?:asset test(?:ing)?|assets)\b"
+    r"|\bno asset test(?:ing)?\b"
+)
+_CLAUSE = re.compile(rf"(?:{_EXEMPT}){r._FILLER}\s+(?:for|to|on|if|when|where)\s+(?:{r._BAND})")
+
+
+def band_exemptions(text, state=None):
+    sentences = r._SENTENCE.split(normalize(text))
+    found = []
+    for index, sentence in enumerate(sentences):
+        match = _CLAUSE.search(sentence)
+        if not match or not r._TAIL_OK.match(sentence[match.end():]):
+            continue
+        full = sentence[: match.start()]
+        marks = list(_LIST_MARK.finditer(full))
+        lead = full[marks[-1].end():] if marks else full
+        if not r._LEAD_OK.match(lead) or r._LEAD_SCOPE.search(full):         # B2
+            continue
+        if marks and full[: marks[-1].start()].rstrip().endswith(":"):      # B3
+            continue
+        if r._CONTEXT.search(sentence) or r._MEDICAID.search(full + match.group(0)):  # B2
+            continue
+        beside = " ".join(sentences[max(0, index - 1): index + 2])
+        if r._SCOPED.search(beside) or (state is not None and r._other_state(beside, state)):
+            continue
+        found.append(sentence)
+    return found
+
+
+def assets_left_out_for_an_income_band(quote, value, document, state=None):
+    if not value:
+        return False
+    return bool(band_exemptions(quote, state) or band_exemptions(document, state))
+
+
+def asset_test_problem(quote, value, document, state=None):
+    if asset_waiver_for_clinics_only(quote, value, document):
+        return ASSET_CLINIC_WAIVER_REASON
+    if assets_left_out_for_an_income_band(quote, value, document, state):
+        return ASSET_INCOME_BAND_REASON
+    return None
