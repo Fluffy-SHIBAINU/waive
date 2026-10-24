@@ -477,13 +477,10 @@ def test_an_asset_test_value_must_be_supported_by_its_quote():
         )
         == "accepted"
     )
-    assert (
-        verdict(
-            path,
-            False,
-            "Asset testing is not required for financial assistance for NHSC facilities.",
-        )
-        == "accepted"
+    # The NHSC clinics' waiver says what false says, but it is not the hospital's policy
+    # (publication audit 2, ThedaCare 521326): asset_test_problem drops it after this check.
+    assert quote_supports_asset_test(
+        "Asset testing is not required for financial assistance for NHSC facilities.", False
     )
     assert (
         verdict(
@@ -1457,6 +1454,671 @@ def test_a_true_asset_test_is_not_supported_by_a_quote_that_rules_assets_out():
     )
     # A partial exemption still means the rest of the assets are looked at.
     assert verdict(path, True, ADVENTIST_ASSETS) == "accepted"
+
+
+# Publication audit 2 (task 7.20): asset_test read from the wrong place. ThedaCare New London
+# (521326) published false from the NHSC clinics' sliding-fee waiver, which covers the listed
+# clinics, not the hospital; Providence Holy Family (500077) published true from a general
+# sentence whose own paragraph leaves assets out for households under 300% FPL. Excerpts verbatim
+# from the stored documents named beside them.
+
+# fap-a60df6ebc3267ca9, ThedaCare Caring Hearts policy, Appendix B.
+THEDACARE_APPENDIX_B = (
+    "2. Appendix B- National Health Service Corp (NHSC)\n1. ThedaCare only reviews household size "
+    "and income for Primary Care\nand Behavioral Health services at the following ThedaCare "
+    "facilities in accordance with this\nPolicy. ... Rural\nfacilities include:\n3. TC Physicians - "
+    "Eastridge TC Physicians - Berlin Family Practice\nTC Physicians - Wild Rose\n4. NHSC certified "
+    'Clinics: "Asset testing is not required for financial assistance for NHSC\nfacilities. Patients '
+    "will not be denied based on ability to qualify for or participation in\ngovernment programs "
+    'such as Medicaid"\n\n3. Appendix C- 2026 AGB CALCULATION'
+)
+THEDACARE_QUOTE = (
+    "Asset testing is not required for financial assistance for NHSC facilities. Patients will not "
+    "be denied based on ability to qualify for or participation in government programs such as "
+    "Medicaid"
+)
+# application-84fffcfe618d9206, Southern Illinois Healthcare application (Herrin Hospital, 140011).
+SIH_QUOTE = (
+    "*Assets are not required for National Health Services Corps (NHSC) Location at SIH Primary "
+    "Care Harrisburg, Eldorado Primary Care, HMC Marion Clinic, Logan Primary Care-West Frankfort"
+)
+
+# fap-c6623441d6342973, Providence Washington policy (PSJH RCM 002 WA).
+PROVIDENCE_WA = (
+    "Individual Financial Situation: A patient’s income, certain assets, and expenses will be used "
+    "in assessing the patient’s individual financial situation. Additionally, Providence will "
+    "consider and collect information related to assets as required by the Centers for Medicare "
+    "and Medicaid Services (CMS) for Medicare cost reporting, which applies to Medicare patients "
+    "who do not also have Medicaid insurance. ... Any asset information obtained by the hospital in "
+    "evaluating a patient for charity care will not be used for collection activities. Also, assets "
+    "will not be considered for households under 300% of the \nfederal poverty level, except for "
+    "Medicare patients who do not also have Medicaid insurance, as required by CMS \nfor Medicare "
+    "cost reporting. \nIncome Qualifications: The patient’s income, based on FPL, may be used to "
+    "determine eligibility for financial assistance."
+)
+PROVIDENCE_QUOTE = (
+    "Individual Financial Situation: A patient’s income, certain assets, and expenses will be used "
+    "in assessing the patient’s individual financial situation."
+)
+# fap-e677840d69c767e5, Providence Montana policy: the same paragraph without the 300% band.
+PROVIDENCE_MT = (
+    "Individual Financial Situation: A patient’s income, certain assets, and expenses will be used "
+    "in assessing the patient’s individual financial situation. ... Only one current account "
+    "statement will be required to verify monetary assets. Income Qualifications: The patient’s "
+    "income, based on FPL, may be used to determine eligibility for financial assistance."
+)
+# fap-2c006d5c8b5c4aeb, Gundersen Boscobel (521344): the quote carries the exemption itself.
+GUNDERSEN_QUOTE = (
+    "Based on an assessment of an applicant's family income, assets, and medical obligations, "
+    "eligible applicants may receive the following assistance.  (An asset test is not applicable "
+    "to families with annual income at or below 200% of the most current FPG)."
+)
+# fap-3bd68eeaad37e599, Indiana Regional Medical Center (390173).
+IRMC_QUOTE = (
+    "**Proof of Assets does not apply to applicants at or below 200% of the current Federal "
+    "Poverty Level.**"
+)
+# fap-4cddbe3bffcdf9ea, Catholic Health (330279): assets left out ABOVE 150%.
+CATHOLIC_QUOTE = (
+    "For those individuals where income is greater than 150% of the FPL, liquid assets will not be "
+    "considered when determining eligibility for financial assistance."
+)
+# fap-78d722f99fdbff5d, Catholic Health Long Island (330141, published true): the skeptic's false
+# positive. Assets count from 100% FPL; above 150% only LIQUID assets are left out, and business
+# equity, real estate and (100-150%) savings over six months' income still count.
+CATHOLIC_LI_QUOTE = (
+    "Assets, subject to the exclusions listed below, may be considered for individuals with income "
+    "greater than or equal to the federal poverty level to 'upgrade' the amount owed, up to the "
+    "maximum payment amount, but not to deny financial assistance."
+)
+CATHOLIC_LI = (
+    CATHOLIC_LI_QUOTE + " Therefore, Catholic Health will convert available assets to income for "
+    "comparison to poverty guidelines, on a dollar for dollar basis; however, it will exclude from "
+    "consideration the following assets in considering whether the patient meets the financial "
+    "assistance criteria:\n\n* Savings accounts and other liquid assets with balances of less than "
+    "six months of income\n* Assets held in a tax-deferred or comparable retirement savings "
+    "account\n* College savings accounts\n* All personal property, including but not limited to, "
+    "household goods, wedding/engagement rings and medical equipment\n* Available business equity "
+    "below $50,000\n* Automobiles used regularly by a patient or immediate family members\n* Other "
+    "assets at Catholic Health’s discretion that is believed to be in the patient’s best interest "
+    "to exempt\n\nFor those individuals where income is greater than 150% of the FPL, liquid assets "
+    "will not be considered when determining eligibility for financial assistance.\n\nc. Deposits"
+)
+# fap-5634a81a5da7d3a1, TidalHealth.
+TIDAL = (
+    "TidalHealth will provide free medically necessary care to patients with family income at or "
+    "below 200% of the federal poverty level . TidalHealth will not perform asset testing on "
+    "patients with based incomes at or below 200% Federal poverty levels when determining "
+    "eligibility for sliding fee schedule."
+)
+# fap-4afe161bca6f3e85, Bellin: the band belongs to NHSC service areas.
+BELLIN = (
+    "An asset test is not applicable to families w ith annual income at or below 200% of the most "
+    "current FPG for those service areas that participate in the National Health Service Corps "
+    "Program (NHSC)."
+)
+# fap-849172864f0b3d8d, AdventHealth: the 200% sentence belongs to rural facilities and clinics.
+ADVENT = (
+    "o Rural facilities and clinics shall ensure that no patient is denied access to services due "
+    "to inability to pay, and that a discounted/sliding fee schedule is available based solely on "
+    "family size and household income in accordance with current Federal Poverty Guidelines. "
+    "Eligibility for sliding fee discounts for patients at or below 200% of the Federal Poverty "
+    "Guidelines shall not require asset verification, credit checks, or application for Medicaid, "
+    "Medicare, or third-party insurance coverage, except where patients are covered by Medicare "
+    "that have specific requirements that apply. Facilities must maintain accurate documentation."
+)
+ADVENT_QUOTE = (
+    "In addition to evaluation of income level outlined above, an asset means test may also be "
+    "applied to Medicare recipients only."
+)
+# fap-9071f38f72b1cc2c, Aspirus: a band for the listed NHSC facilities.
+ASPIRUS = (
+    "For the purpose of NHSC participation at Aspirus Iron River, Aspirus Ironwood, Aspirus "
+    "Keweenaw, Aspirus Langlade, and Aspirus Ontonagon, patients applying for assistance with "
+    "services at these facilities are not required to provide asset information if their income "
+    "is below 200% of the federal poverty limit."
+)
+
+
+WAIVER, BAND, CONTESTED = "clinic waiver", "income band", "contested"
+
+
+def asset_clause(quote, value, document, state=None):
+    """Which clause of asset_test_problem drops an asset_test field: WAIVER (false read from an
+    NHSC clinic waiver), BAND (true against the policy's own income-band exemption) or None."""
+    from waive.atlas.verify import (
+        ASSET_CLINIC_WAIVER_REASON,
+        ASSET_INCOME_BAND_REASON,
+        asset_test_problem,
+    )
+
+    reason = asset_test_problem(quote, value, document, state)
+    return {None: None, ASSET_CLINIC_WAIVER_REASON: WAIVER, ASSET_INCOME_BAND_REASON: BAND}[reason]
+
+
+def test_asset_test_reasons_fit_the_notes_and_never_hold():
+    from waive.atlas.verify import (
+        ASSET_CLINIC_WAIVER_REASON,
+        ASSET_INCOME_BAND_REASON,
+        HOLDING_REASONS,
+    )
+    from waive.cli import NOTES_CHARS
+
+    assert ASSET_CLINIC_WAIVER_REASON == (
+        "quote is the asset waiver of the NHSC clinics' sliding fee, not the hospital's policy"
+    )
+    assert ASSET_INCOME_BAND_REASON == (
+        "the policy leaves assets out for some incomes; a yes-or-no asset test misstates it"
+    )
+    for reason in (ASSET_CLINIC_WAIVER_REASON, ASSET_INCOME_BAND_REASON):
+        assert len(f"eligibility.asset_test: {reason}") <= NOTES_CHARS
+        # asset_test is not an income rule: the field goes, the sheet stays.
+        assert reason not in HOLDING_REASONS
+
+
+# --- clause A: an NHSC clinic waiver read as the hospital's "no asset test" -----------------------
+
+
+def test_asset_test_from_thedacares_nhsc_waiver_is_dropped():  # 521326, flagged
+    assert asset_clause(THEDACARE_QUOTE, False, THEDACARE_APPENDIX_B, "WI") == WAIVER
+
+
+def test_asset_waiver_for_clinics_only_reads_sihs_nhsc_footnote():  # 140011 Herrin Hospital
+    from waive.atlas.verify import asset_waiver_for_clinics_only
+
+    assert asset_waiver_for_clinics_only(SIH_QUOTE, False)
+
+
+def test_asset_waiver_for_clinics_only_keeps_a_quote_cut_before_nhsc():
+    # The quote is read alone, never widened into its sentence in the document: no stored sheet
+    # quotes a cut-off waiver, and widening dropped hospital-wide sentences followed by an NHSC
+    # one (edge A02).
+    quote = "Asset testing is not required for financial assistance"
+    assert asset_clause(quote, False, THEDACARE_APPENDIX_B) is None
+
+
+def test_asset_waiver_for_clinics_only_does_not_read_nhsc_elsewhere_in_the_document():
+    document = "Assets are not considered. " + THEDACARE_APPENDIX_B
+    assert asset_clause("Assets are not considered.", False, document) is None
+
+
+def test_asset_waiver_for_clinics_only_keeps_a_joined_quote_with_a_hospital_wide_span():
+    quote = "Asset testing is not required for financial assistance || Patients will not be denied"
+    assert asset_clause(quote, False, THEDACARE_APPENDIX_B) is None
+
+
+def test_asset_waiver_for_clinics_only_drops_a_joined_quote_whose_waivers_all_name_the_sites():
+    from waive.atlas.verify import asset_waiver_for_clinics_only
+
+    quote = THEDACARE_QUOTE + " || Assets are not considered for the NHSC program."
+    assert asset_waiver_for_clinics_only(quote, False)
+
+
+def test_asset_waiver_for_clinics_only_keeps_a_waiver_naming_the_hospital():
+    from waive.atlas.verify import asset_waiver_for_clinics_only
+
+    quote = "Asset testing is not required for NHSC sites, which include Grand County Hospital."
+    assert not asset_waiver_for_clinics_only(quote, False)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Assets are not considered in the means-test.",  # 050139
+        "There is no asset test used for this determination, and the size of the outstanding "
+        "medical debt will not be considered in the determination.",  # 231310 Scheurer
+        "Monetary assets are not considered in determining eligibility for Charity Care or "
+        "Discount Payment. Eligibility is based solely on family income and family size under "
+        "current FPL guidelines.",  # 050738
+        "Legacy Health does not consider assets to reduce the charity care discount.",  # 380007
+        "Patients assets are not considered when reviewing eligibility for financial "
+        "assistance.",  # 330014
+        "Assets and employment status are not considered in qualifying for this program.",  # 360131
+    ],
+)
+def test_asset_waiver_for_clinics_only_keeps_a_hospital_wide_no_asset_test(quote):
+    from waive.atlas.verify import asset_waiver_for_clinics_only
+
+    assert asset_waiver_for_clinics_only(quote, False) is False
+    assert asset_clause(quote, False, quote) is None
+
+
+def test_asset_waiver_for_clinics_only_never_touches_true():
+    from waive.atlas.verify import asset_waiver_for_clinics_only
+
+    assert asset_waiver_for_clinics_only(SIH_QUOTE, True) is False
+
+
+# --- clause B: true against the policy's own income-band exemption --------------------------------
+
+
+def test_asset_test_against_providences_300_percent_band_is_dropped():  # 500077, flagged
+    assert asset_clause(PROVIDENCE_QUOTE, True, PROVIDENCE_WA, "WA") == BAND
+
+
+def test_assets_left_out_for_an_income_band_reads_the_quote_too():  # 521344, 390173
+    from waive.atlas.verify import assets_left_out_for_an_income_band
+
+    assert assets_left_out_for_an_income_band(GUNDERSEN_QUOTE, True, GUNDERSEN_QUOTE, "WI")
+    assert assets_left_out_for_an_income_band(IRMC_QUOTE, True, IRMC_QUOTE, "PA")
+
+
+def test_assets_left_out_above_a_band_are_left_for_the_owner():  # 330279, New York's 150% rule
+    # Band-first sentences and above-type comparators never fire: 330279 (held) and 330141 go to
+    # the owner.
+    from waive.atlas.verify import assets_left_out_for_an_income_band
+
+    assert not assets_left_out_for_an_income_band(CATHOLIC_QUOTE, True, CATHOLIC_QUOTE, "NY")
+
+
+def test_asset_test_keeps_catholic_health_long_islands_partial_exemption():  # 330141, published
+    # A liquid-only exemption above 150% FPL: under the 7.9 principle a partial exemption means
+    # assets ARE tested, so true is not a misreading.
+    assert asset_clause(CATHOLIC_LI_QUOTE, True, CATHOLIC_LI, "NY") is None
+
+
+def test_assets_left_out_for_an_income_band_reads_tidalhealths_band():
+    from waive.atlas.verify import assets_left_out_for_an_income_band
+
+    assert assets_left_out_for_an_income_band("Assets will be reviewed.", True, TIDAL, "MD")
+
+
+def test_asset_test_keeps_the_same_quote_without_the_band():  # 270014 Providence Montana
+    assert asset_clause(PROVIDENCE_QUOTE, True, PROVIDENCE_MT, "MT") is None
+
+
+def test_assets_left_out_for_an_income_band_never_touches_false():
+    from waive.atlas.verify import assets_left_out_for_an_income_band
+
+    assert assets_left_out_for_an_income_band(CATHOLIC_QUOTE, False, PROVIDENCE_WA, "WA") is False
+
+
+def test_assets_left_out_for_an_income_band_skips_another_states_addendum():
+    document = (
+        "Washington addendum. Assets will not be considered for households under 300% of the "
+        "federal poverty level."
+    )
+    assert asset_clause("Assets will be reviewed.", True, document, "OR") is None
+    # For WA the scope-heading guard skips it too: "addendum" names the sentence before.
+    assert asset_clause("Assets will be reviewed.", True, document, "WA") is None
+    # The other-state guard alone, the state named in the sentence after.
+    document = (
+        "Assets will not be considered for households under 300% of the federal poverty level. "
+        "These terms cover Washington."
+    )
+    assert asset_clause("Assets will be reviewed.", True, document, "OR") is None
+    assert asset_clause("Assets will be reviewed.", True, document, "WA") == BAND
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        BELLIN,  # NHSC service areas
+        ADVENT,  # rural facilities and clinics, named in the sentence before
+        ASPIRUS,  # "at these facilities", NHSC participation
+    ],
+)
+def test_assets_left_out_for_an_income_band_skips_a_clinic_band(document):
+    from waive.atlas.verify import assets_left_out_for_an_income_band
+
+    quote = "Certain assets will be considered."
+    assert assets_left_out_for_an_income_band(quote, True, document) is False
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        # fap-47a625b08e1929af: an asset limit written in FPL units, not an income band.
+        "Free Care: a 100% waiver ... with annualized family incomes at or below 200% of the "
+        "Federal Poverty Level, provided, however, that patients who satisfy the FPL threshold but "
+        "have family assets in excess of 600% of the FPL do not qualify for full free care.",
+        # fap-b1189a4600c9f82d (Touro): an asset condition.
+        "Full Free Care: the full amount ... for any uninsured or underinsured patient, or patient "
+        "guarantor, whose gross family income is at or below 250% of the current federal poverty "
+        "level and assets are not available to pay.",
+        # fap-e06f13c6f4405bd3 (431313): assets count at every income.
+        "Patient’s assets will be taken into account for eligibility even if his or her "
+        "income/family income is at or below 400% of the Federal Poverty Guidelines.",
+        # fap-1a5960c80b07ceb1: presumptive criteria, the patient has no assets.
+        "Your household income is at or below 150% of the FPG and you do not have assets.",
+        # fap-111a492d2aab30fc (220035): a hardship declaration.
+        "The patient family must be less than 201% of the FPG, the patient must issue a "
+        "declaration that they are unable to pay the balances, including use of assets.",
+        # fap-bb5e6209bfd8721e (110031): an asset limit in billed charges.
+        "Patients may be eligible for additional charitable allowances based upon household "
+        "income and in certain situations, if qualifying assets do not exceed an amount equal to "
+        "200% of his or her billed charges for services rendered.",
+        # A run-on page: "assets not considered" far from any income band.
+        "assets not considered when you apply " + "x " * 80 + "patients at or below 300% FPL",
+    ],
+)
+def test_assets_left_out_for_an_income_band_needs_an_income_band_exemption(document):
+    from waive.atlas.verify import assets_left_out_for_an_income_band
+
+    quote = "Certain assets will be considered."
+    assert assets_left_out_for_an_income_band(quote, True, document) is False
+
+
+def test_asset_test_leaves_a_medicare_only_asset_test_to_the_owner():
+    # AdventHealth's Medicare-only asset test is a population, not an income band; the 7.9 rule
+    # (_ASSET_PARTIAL "may also be applied") accepts it as true on purpose.
+    assert asset_clause(ADVENT_QUOTE, True, ADVENT, "FL") is None
+
+
+# --- edge wordings: the first skeptic's 61 (synthetic) ----------------------------------------------
+
+ASSET_GENERAL = (
+    "Assets, including checking and savings accounts, are considered when determining eligibility "
+    "for financial assistance."
+)
+# (id, value, quote, document, sheet state, expected)
+# fmt: off
+ASSET_EDGES = [
+    ('A01', False, 'Asset testing is not required for financial assistance for NHSC facilities.', 'Appendix B. 4. NHSC certified Clinics: "Asset testing is not required for financial assistance for NHSC facilities. Patients will not be denied based on ability to qualify for Medicaid"', 'OR', WAIVER),  # ThedaCare baseline
+    ('A02', False, 'Assets are not considered when determining eligibility for financial assistance.', 'Eligibility is based on household income and family size. Assets are not considered when determining eligibility for financial assistance. Patients of our National Health Service Corps (NHSC) approved clinics receive the same sliding fee discount.', 'OR', None),  # hospital-wide sentence, NHSC clinics named in the NEXT sentence
+    ('A03', False, 'does not consider assets when determining eligibility for financial assistance', 'As an approved National Health Service Corps site, Grand County Hospital does not consider assets when determining eligibility for financial assistance for any service it provides.', 'OR', None),  # hospital-wide sentence, the CAH itself is an NHSC site
+    ('A04', False, 'Assets are not considered by Memorial Hospital or its NHSC-approved clinics', 'Assets are not considered by Memorial Hospital or its NHSC-approved clinics when determining eligibility for financial assistance.', 'OR', None),  # hospital and its NHSC clinics alike
+    ('A05', False, 'Assets are not considered for hospital services. || Asset testing is not required at NHSC sites.', 'Assets are not considered for hospital services. The Corps program is separate. Asset testing is not required at NHSC sites.', 'OR', None),  # joined quote: hospital span + NHSC span
+    ('A06', False, 'Asset testing is not required for financial assistance', '4. NHSC certified Clinics: Asset testing is not required for financial assistance for NHSC facilities.', 'OR', WAIVER),  # quote cut before 'for NHSC facilities'
+    ('A07', False, 'Assets are not considered in determining eligibility', 'Assets are not considered in determining eligibility (see Appendix B for the National Health Service Corps sliding fee program).', 'OR', None),  # hospital statement with a parenthetical pointer to the NHSC appendix
+    ('A08', False, 'assets are not considered for patients seen at MSLRP clinic sites', 'For Michigan State Loan Repayment Program (MSLRP) clinics, assets are not considered for patients seen at MSLRP clinic sites.', 'OR', WAIVER),  # MSLRP clinic waiver
+    ('A09', False, 'assets are not considered', 'FINANCIAL ASSISTANCE APPLICATION\nHousehold income\nassets are not considered\nMonthly expenses\nRent\nUtilities\nClinic locations\nFamily Medicine North (NHSC site)\nFamily Medicine South', 'OR', None),  # hospital-wide in a form with no punctuation, NHSC far down the same ru
+    ('B01', True, "A patient's income, certain assets, and expenses will be used in assessing the patient's individual financial situation.", "A patient's income, certain assets, and expenses will be used in assessing the patient's individual financial situation. Also, assets will not be considered for households under 300% of the federal poverty level, except for Medicare patients who do not also have Medicaid insurance.", 'OR', BAND),  # Providence baseline
+    ('B02', True, ASSET_GENERAL, ASSET_GENERAL + ' For patients with household income at or below 400% of the FPL, retirement assets and the primary residence will not be considered.', 'OR', None),  # partial category exemption (retirement, residence) with a band
+    ('B03', True, ASSET_GENERAL, ASSET_GENERAL + ' The first $10,000 of assets will not be counted for households under 250% of the federal poverty level.', 'OR', None),  # dollar floor with a band
+    ('B04', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets up to $25,000 will not be considered for patients with income at or below 300% of the FPL.', 'OR', None),  # dollar floor, assets-first wording
+    ('B05', True, ASSET_GENERAL, ASSET_GENERAL + ' Proof of assets is not required at the time of application, but patients with income above 200% of the FPL must provide bank statements before approval.', 'OR', None),  # documentation timing only
+    ('B06', True, ASSET_GENERAL, ASSET_GENERAL + ' Patients presumed eligible because their income is below 100% of the FPL, as estimated by a third-party scoring tool, will not be required to provide asset documentation.', 'OR', None),  # presumptive path
+    ('B07', True, ASSET_GENERAL, ASSET_GENERAL + ' For facilities located in Washington, assets will not be considered for households under 300% of the federal poverty level.', 'OR', None),  # multi-state system policy, another state's addendum
+    ('B08', True, ASSET_GENERAL, ASSET_GENERAL + ' Patients with income below 138% of the FPL may qualify for Medicaid, for which assets will not be counted.', 'OR', None),  # Medicaid aside
+    ('B09', True, ASSET_GENERAL, ASSET_GENERAL + ' Liquid assets will not be counted for patients with income below 200% of the FPL, provided total household assets do not exceed $100,000.', 'OR', None),  # liquid assets exempt but an overall cap remains
+    ('B10', True, ASSET_GENERAL, ASSET_GENERAL + ' Applicants with income at or below 150% of the FPL are not required to submit asset verification but must list all assets on the application.', 'OR', None),  # verification waived, attestation kept
+    ('B11', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients with income above 400% of the FPL who apply for catastrophic assistance.', 'OR', None),  # exemption above a band the sheet never reaches
+    ('B12', True, ASSET_GENERAL, ASSET_GENERAL + ' Asset information will not be requested again at renewal, and patients with income below 200% of the FPL are renewed automatically.', 'OR', None),  # renewal procedure
+    ('B13', True, ASSET_GENERAL, ASSET_GENERAL + ' Uninsured patients with income above 400% of the FPL receive a 40% self-pay discount, and no asset test is required.', 'OR', None),  # uninsured self-pay discount has no asset test
+    ('B14', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for applicants with income below 200% of the FPL who are enrolled in SNAP or WIC.', 'OR', CONTESTED),  # SNAP/WIC presumptive
+    ('B15', True, ASSET_GENERAL, ASSET_GENERAL + ' Under the Hospital Care Assurance Program (HCAP), assets are not considered for patients with income at or below 100% of the federal poverty level.', 'OR', CONTESTED),  # Ohio HCAP band
+    ('B16', True, ASSET_GENERAL, ASSET_GENERAL + ' There is no asset test for Health Safety Net eligibility for residents with income up to 300% of the FPL.', 'OR', CONTESTED),  # MA Health Safety Net
+    ('B17', True, ASSET_GENERAL, ASSET_GENERAL + ' Patients with income between 201% and 400% of the FPL and assets below the equivalent of 600% of the FPL receive a sliding discount.', 'OR', None),  # asset limit in FPL units (must not fire)
+    ('B18', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets shall not be considered in determining assistance for patients at or below 200% of the federal poverty guidelines.', 'OR', BAND),  # hospital-wide band without scope words (should fire)
+    ('B19', True, ASSET_GENERAL, ASSET_GENERAL + ' Our community health centers use a sliding fee scale. Eligibility for sliding fee discounts for patients at or below 200% of the federal poverty guidelines shall not require asset verification. Health center patients must reapply annually.', 'OR', None),  # AdventHealth-type clinic band, neighbours without the clinic words
+    ('B20', True, ASSET_GENERAL, ASSET_GENERAL + ' Patients with income at or below 133% of the FPL who are pending Medicaid will not be asked to provide asset information until Medicaid is decided.', 'OR', None),  # exemption for presumptive Medicaid-pending, comma joined
+    ('B21', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients at or below 200% of the FPL, except that assets exceeding $250,000 will be reviewed.', 'OR', CONTESTED),  # 'except' clause keeps an asset test inside the band
+    ('R01', False, 'Asset testing is not required for financial assistance for NHSC sites, which include Grand County Hospital and its clinics.', 'Asset testing is not required for financial assistance for NHSC sites, which include Grand County Hospital and its clinics.', 'WA', None),  # CAH that is an NHSC site, named
+    ('R02', False, 'Assets are not considered for the NHSC program or for any other financial assistance under this policy.', 'Assets are not considered for the NHSC program or for any other financial assistance under this policy.', 'WA', None),  # NHSC program and the FAP alike
+    ('R03', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients with income below 200% of the FPL who are Medicare beneficiaries.', 'WA', None),  # Medicare-only exemption after the band
+    ('R04', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for applicants with income below 200% of the FPL for services at Memorial Family Clinic.', 'WA', None),  # named clinic, no scope words
+    ('R05', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients at or below 200% of the FPL who receive care at the Tacoma campus.', 'WA', None),  # one campus of a system policy
+    ('R06', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients at or below 200% of the FPL who are enrolled in SNAP or WIC.', 'WA', None),  # SNAP/WIC enrolment
+    ('R07', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for households under 300% of the FPL; above 300%, the first $5,000 of assets is excluded.', 'WA', BAND),  # band then a different asset rule after a semicolon (should fire)
+    ('R08', True, ASSET_GENERAL, ASSET_GENERAL + ' Proof of assets does not apply to applicants at or below 200% of the FPL; all other applicants with assets over $10,000 do not qualify.', 'PA', BAND),  # IRMC-like with the asset limit after a semicolon (should fire)
+    ('R09', True, ASSET_GENERAL, ASSET_GENERAL + ' As required by Washington law, assets will not be considered for households under 300% of the federal poverty level.', 'WA', BAND),  # same-state law reference (should fire)
+    ('R10', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be used to set a deposit for patients with income below 200% of the FPL.', 'WA', None),  # assets not considered for a deposit only
+    ('R11', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets are not required to be listed on the application for patients at or below 200% of the FPL; Memorial will verify assets through a credit report.', 'WA', None),  # assets not required to be listed, but verified by credit report
+    ('R12', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients with income below 250% of the FPL for dates of service before January 1, 2025.', 'WA', None),  # time-limited (until a date)
+    ('R13', True, ASSET_GENERAL, ASSET_GENERAL + ' No asset test applies to interest-free payment plans for patients with income up to 400% of the FPL.', 'WA', None),  # no asset test for a payment plan
+    ('R14', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets are not counted for children with family income up to 300% of the FPL.', 'WA', None),  # assets not counted for children's coverage
+    ('R15', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for emergency services to patients with income at or below 200% of the FPL.', 'WA', None),  # emergency services only
+    ('T01', True, ASSET_GENERAL, ASSET_GENERAL + ' Sliding Fee Discount Program: assets are not considered for patients with income at or below 200% of the FPL.', 'WA', None),  # exemption in a 'Definitions' entry for a separate program
+    ('T02', True, ASSET_GENERAL, ASSET_GENERAL + '\n\nRURAL HEALTH CLINIC SLIDING FEE\n\nAssets are not considered for patients at or below 200% of the FPL.', 'WA', None),  # heading then exemption (heading names the clinic)
+    ('T03', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients with household income at or below 250% of the federal poverty guidelines.', 'WA', BAND),  # table row 'Assets not considered' under a hospital band (should fire)
+    ('T04', True, ASSET_GENERAL, ASSET_GENERAL + ' Revision history: 2023 - assets will not be considered for households under 300% of the FPL (removed 2025).', 'WA', None),  # prior-year policy text quoted in a revision history
+    ('T05', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients with income below 200% of the FPL and no other insurance.', 'WA', None),  # exemption for patients with income below 200% FPL 'and no other insura
+    ('T06', False, 'assets are not considered for patients seen at MSLRP clinic sites', 'For Michigan State Loan Repayment Program (MSLRP) clinics, assets are not considered for patients seen at MSLRP clinic sites.', 'MI', WAIVER),  # MSLRP clinic waiver
+    ('T07', False, 'Asset testing is not required for financial assistance for NHSC facilities and the hospital.', 'Asset testing is not required for financial assistance for NHSC facilities and the hospital.', 'WI', None),  # NHSC waiver followed by 'and the hospital'
+    ('T08', True, ASSET_GENERAL, 'State law summary. Under this law, assets will not be considered for patients whose income is less than 150% of the FPL.', 'WA', None),  # exemption 'for patients whose income is less than 150% of FPL' in a st
+    ('T09', True, ASSET_GENERAL, ASSET_GENERAL + ' For professional fees billed by Memorial Physician Group, assets will not be considered for patients at or below 200% of the FPL.', 'WA', None),  # separate page for the physician group
+    ('T10', True, ASSET_GENERAL, ASSET_GENERAL + ' Proof of assets does not apply to applicants at or below 200% of the FPL; all other applicants with assets over $10,000 do not qualify.', 'PA', BAND),  # IRMC-like with semicolon (should fire)
+    ('U01', True, ASSET_GENERAL, ASSET_GENERAL + ' Clinics will not perform asset testing on patients with incomes at or below 200% of the FPL.', 'WA', None),  # 'Clinics will not perform asset testing'
+    ('U02', True, ASSET_GENERAL, 'PHYSICIAN GROUP SLIDING FEE. This section applies to professional fees. It is reviewed yearly. Assets will not be considered for patients at or below 200% of the FPL.', 'WA', None),  # heading two sentences up names the physician group
+    ('U03', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients at or below 200% of the FPL, except at hospitals outside the Pacific region.', 'WA', None),  # 'except' tail that restricts the exemption to one site
+    ('U04', True, ASSET_GENERAL, ASSET_GENERAL + ' Also, assets will not be considered for households under 300% of the federal poverty level, except for Medicare patients who do not also have Medicaid insurance, as required by CMS for Medicare cost reporting.', 'WA', BAND),  # Providence verbatim (should fire)
+    ('U05', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets shall not be considered in determining assistance for patients at or below 200% of the Federal Poverty Guidelines.', 'WA', BAND),  # BronxCare verbatim (should fire)
+    ('U06', True, ASSET_GENERAL, ASSET_GENERAL + ' TidalHealth will not perform asset testing on patients with based incomes at or below 200% Federal poverty levels when determining eligibility for sliding fee schedule.', 'WA', BAND),  # TidalHealth verbatim (should fire)
+]
+# fmt: on
+ASSET_EDGE = {case[0]: case for case in ASSET_EDGES}
+# The 40 correct fields the first draft of the rule dropped (9 under A, 31 under B). U02 (a
+# heading three sentences above the band) is still dropped: scope set further away than one
+# sentence is not mechanically reachable; it costs a lost asset warning, never a wrong value.
+ASSET_FALSE_REJECTIONS = (
+    "A02 A03 A04 A05 A07 A09 R01 R02 T07 "
+    "B02 B03 B04 B05 B06 B07 B08 B09 B10 B11 B12 B13 B19 R03 R04 R05 R06 R10 R11 R12 R13 R14 R15 "
+    "T01 T04 T05 T08 T09 U01 U02 U03"
+).split()
+ASSET_KNOWN_FALSE_REJECTION = {"U02"}
+# Missed by design: a quote cut before "for NHSC facilities" (A06) and a same-state law lead-in
+# ("As required by Washington law, ...", R09).
+ASSET_BY_DESIGN_MISSES = {"A06", "R09"}
+
+
+def asset_edge(cid):
+    _, value, quote, document, state, _ = ASSET_EDGE[cid]
+    return asset_clause(quote, value, document, state)
+
+
+def test_asset_edge_counts():
+    assert len(ASSET_EDGES) == 61
+    assert len(ASSET_FALSE_REJECTIONS) == 40
+    assert all(ASSET_EDGE[cid][5] is None for cid in ASSET_FALSE_REJECTIONS)
+
+
+@pytest.mark.parametrize(
+    "cid",
+    [
+        pytest.param(
+            cid,
+            marks=pytest.mark.xfail(strict=True, reason="heading beyond one sentence (residual)"),
+        )
+        if cid in ASSET_KNOWN_FALSE_REJECTION
+        else cid
+        for cid in ASSET_FALSE_REJECTIONS
+    ],
+)
+def test_asset_edge_once_wrongly_dropped_is_kept(cid):
+    assert asset_edge(cid) is None
+
+
+@pytest.mark.parametrize(
+    "cid", [c[0] for c in ASSET_EDGES if c[5] is None and c[0] not in ASSET_FALSE_REJECTIONS]
+)
+def test_asset_edge_other_correct_wording_kept(cid):  # B17, B20, T02
+    assert asset_edge(cid) is None
+
+
+@pytest.mark.parametrize(
+    "cid",
+    [c[0] for c in ASSET_EDGES if c[5] in (WAIVER, BAND) and c[0] not in ASSET_BY_DESIGN_MISSES],
+)
+def test_asset_edge_wording_still_dropped(cid):
+    assert asset_edge(cid) == ASSET_EDGE[cid][5]
+
+
+@pytest.mark.parametrize("cid", sorted(ASSET_BY_DESIGN_MISSES))
+def test_asset_edge_wording_missed_by_design(cid):
+    assert asset_edge(cid) is None
+
+
+@pytest.mark.parametrize("cid", [c[0] for c in ASSET_EDGES if c[5] == CONTESTED])
+def test_asset_edge_contested_wording_left_for_the_owner(cid):  # SNAP/WIC, HCAP, MA HSN, except
+    assert asset_edge(cid) is None
+
+
+# --- edge wordings: the second skeptic's (synthetic), after its narrowing and the heading guard ----
+
+# (id, value, quote, document, sheet state, what the skeptic expected)
+# fmt: off
+ASSET_SECOND_EDGES = [
+    ('N01', False, 'Assets are not considered in determining eligibility under this policy. Asset testing is also not required for financial assistance for NHSC facilities.', 'Eligibility. Assets are not considered in determining eligibility under this policy. Asset testing is also not required for financial assistance for NHSC facilities.', 'WI', None),  # one span: hospital-wide sentence, then the NHSC sentence
+    ('N02', False, 'Asset testing is not required for financial assistance for NHSC facilities. || Eligibility is determined by household income and family size only.', 'Eligibility is determined by household income and family size only. Appendix B. Asset testing is not required for financial assistance for NHSC facilities.', 'WI', None),  # joined quote: NHSC waiver || income-only span (no _ASSET_NEGATED words)
+    ('N03', False, 'Assets are not considered in determining eligibility for financial assistance, in keeping with the sliding fee requirements for NHSC sites.', 'Assets are not considered in determining eligibility for financial assistance, in keeping with the sliding fee requirements for NHSC sites.', 'MN', None),  # hospital-wide sentence ending in an NHSC compliance reference
+    ('N04', False, 'For NHSC sites, asset testing is not required.', 'Clinic sliding fee. For NHSC sites, asset testing is not required.', 'WI', WAIVER),  # program-first clinic waiver (positive control)
+    ('N05', False, 'Assets are not required for NHSC sites: Memorial Hospital Family Clinic, Lakeside Clinic.', 'Assets are not required for NHSC sites: Memorial Hospital Family Clinic, Lakeside Clinic.', 'IL', WAIVER),  # clinic waiver whose site list names a 'Hospital' clinic
+    ('N06', True, ASSET_GENERAL, ASSET_GENERAL + ' Physician Practice Sliding Fee Program: o Assets will not be considered for patients at or below 200% of the FPL.', 'WA', None),  # bullet under a program heading in the same sentence
+    ('N07', True, ASSET_GENERAL, ASSET_GENERAL + ' Professional fees - assets will not be considered for patients at or below 200% of the FPL.', 'WA', None),  # dash-labelled row: professional fees only
+    ('N08', True, ASSET_GENERAL, ASSET_GENERAL + ' The following applies to the Community Health Center only: 1. Assets will not be considered for patients at or below 200% of the FPL.', 'WA', None),  # numbered item under 'Community Health Center only:'
+    ('N09', True, ASSET_GENERAL, ASSET_GENERAL + ' Medicaid pending accounts - assets will not be considered for patients at or below 138% of the FPL.', 'WA', None),  # dash-labelled row: Medicaid-pending accounts
+    ('N10', True, ASSET_GENERAL, ASSET_GENERAL + ' Exhibit C: Providence Centralia Hospital. Assets will not be considered for households under 300% of the federal poverty level.', 'WA', None),  # sibling hospital's exhibit heading one sentence up (same state)
+    ('V02a', False, 'Asset testing is not required for financial assistance for NHSC facilities. || The Medical Center does not perform an asset test for any applicant.', 'The Medical Center does not perform an asset test for any applicant. Appendix B. Asset testing is not required for financial assistance for NHSC facilities.', 'WI', None),  # N02 with span 2 'does not perform an asset test'
+    ('V02b', False, 'Asset testing is not required for financial assistance for NHSC facilities. || We do not ask about savings or property.', 'We do not ask about savings or property. Appendix B. Asset testing is not required for financial assistance for NHSC facilities.', 'WI', None),  # N02 with span 2 'We do not ask about savings or property'
+]
+# fmt: on
+# Missed by design: a program-first waiver ("For NHSC sites, asset testing is not required"), as
+# the waiver sentence needs the program after its negation (N04), and a site list naming a
+# "Hospital" clinic (N05). No stored document words a waiver either way.
+ASSET_SECOND_BY_DESIGN_MISSES = {"N04", "N05"}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [c for c in ASSET_SECOND_EDGES if c[0] not in ASSET_SECOND_BY_DESIGN_MISSES],
+    ids=lambda case: case[0],
+)
+def test_asset_second_edge_correct_wording_kept(case):
+    cid, value, quote, document, state, expected = case
+    assert expected is None
+    assert asset_clause(quote, value, document, state) is None
+
+
+@pytest.mark.parametrize(
+    "case",
+    [c for c in ASSET_SECOND_EDGES if c[0] in ASSET_SECOND_BY_DESIGN_MISSES],
+    ids=lambda case: case[0],
+)
+def test_asset_second_edge_wording_missed_by_design(case):
+    cid, value, quote, document, state, expected = case
+    assert expected == WAIVER
+    assert asset_clause(quote, value, document, state) is None
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Exhibit C: Providence Centralia Hospital.",
+        "Addendum for the Centralia campus.",
+        "See Appendix D.",
+        "Attachment 2.",
+        "This exhibit applies to Swedish Edmonds only.",
+        "The following applies only to the physician group.",
+        "These rules apply to professional fees.",
+    ],
+)
+def test_assets_left_out_for_an_income_band_skips_a_band_under_a_scope_heading(heading):
+    band = " Assets will not be considered for households under 300% of the federal poverty level."
+    assert asset_clause(ASSET_GENERAL, True, ASSET_GENERAL + " " + heading + band, "WA") is None
+    # The guard reads the sentence before only, and "only" alone is no heading.
+    assert (
+        asset_clause(ASSET_GENERAL, True, heading + " It is reviewed yearly." + band, "WA") == BAND
+    )
+    assert asset_clause(ASSET_GENERAL, True, "Only one form is needed." + band, "WA") == BAND
+
+
+# --- every sheet the diagnosis hit (latest versions), from the stored atlas ------------------------
+
+# billing-d9d2531eac55d004, Adena Pike (361334): the same waiver, in its NHSC section.
+ADENA_NHSC = (
+    "5. Financial Application will be marked as NHSC and separate approval letter "
+    "will be awarded. 6. Patients may attest to income, but must supply to proof of "
+    'income to be awarded adjustment. NHSC certified Clinics: "Asset testing is not '
+    "required for financial assistance for NHSC facilities. Patients will not be "
+    "denied based on ability to qualify for or participation in government programs "
+    'such as Medicaid"'
+)
+# 140011 Herrin Hospital: the stored quote, whole.
+SIH_STORED_QUOTE = (
+    "*Assets are not required for National Health Services Corps (NHSC) Location at "
+    "SIH Primary Care Harrisburg, Eldorado Primary Care, HMC Marion Clinic, Logan "
+    "Primary Care-West Frankfort, Benton Community Healthcare, Logan Primary "
+    "Care-Herrin, Center for Medical Arts, Anna Primary Care, Medical Arts "
+    "Clinic-Murphysboro, West Frankfort Family Medicine"
+)
+# 500002 Providence St. Mary (held): two sentences of the same paragraph.
+PROVIDENCE_HELD_QUOTE = (
+    "Individual Financial Situation: A patient’s income, certain assets, and "
+    "expenses will be used in assessing the \npatient’s individual financial "
+    "situation. Additionally, Providence will consider and collect information "
+    "related to assets \nas required by the Centers for Medicare and Medicaid "
+    "Services (CMS) for Medicare cost reporting, which applies to \nMedicare patients "
+    "who do not also have Medicaid insurance."
+)
+# fap-079f65bd92fff9d1, cited by Iredell (340039): IRMC's application, the band after the list
+# marks "4 o".
+IREDELL_IRMC_FORM = (
+    "▪ Payments from personal insurance policies that provide additional income or "
+    "payment \nto defray medical related incident costs. \n▪ Current Photo ID "
+    "(Driver’s license, State issued ID, Work Visa)\n\n4 \no Proof of Assets does not "
+    "apply to applicants at or below 200% of the current Federal Poverty \nLevel. \no "
+    "Proof of Assets: **(Balance over $10,000/person or $15,000/couple not qualified "
+    "for Financial \nAssistance."
+)
+# 340039's stored quote: the asset limit two marks below the band.
+IREDELL_QUOTE = (
+    "Proof of Assets: **(Balance over $10,000/person or $15,000/couple not qualified "
+    "for Financial Assistance."
+)
+# fap-4cddbe3bffcdf9ea, cited by Mercy Buffalo (330279): CATHOLIC_LI's paragraph with its U+F0B7
+# bullets.
+CATHOLIC_HEALTH = (
+    "Assets, subject to the exclusions listed below, may be considered for "
+    "individuals with income greater than or equal to the federal poverty level to "
+    "'upgrade' the amount owed, up to the maximum payment amount, but not to deny "
+    "financial assistance. Therefore, Catholic Health will convert available assets "
+    "to income for comparison to poverty guidelines, on a dollar for dollar basis; "
+    "however, it will exclude from consideration the following assets in considering "
+    "whether the patient meets the financial assistance criteria: \uf0b7 Savings accounts "
+    "and other liquid assets with balances of less than six months of income \uf0b7 "
+    "Assets held in a tax-deferred or comparable retirement savings account \uf0b7 "
+    "College savings accounts \uf0b7 All personal property, including but not limited to, "
+    "household goods, wedding/engagement rings and medical equipment \uf0b7 Available "
+    "business equity below $50,000 \uf0b7 Automobiles used regularly by a patient or "
+    "immediate family members \uf0b7 Other assets at Catholic Health’s discretion that is "
+    "believed to be in the patient’s best interest to exempt For those individuals "
+    "where income is greater than 150% of the FPL, liquid assets will not be "
+    "considered when determining eligibility for financial assistance. c. Deposits"
+)
+ASSET_ATLAS_HITS = {
+    # clause A: ThedaCare x7, Adena Pike, SIH Herrin (the quote is read alone)
+    **{
+        ccn: (THEDACARE_QUOTE, False, THEDACARE_APPENDIX_B, "WI", WAIVER)
+        for ccn in "521326 521303 521355 520045 520160 521334 521346".split()
+    },
+    "361334": (THEDACARE_QUOTE, False, ADENA_NHSC, "OH", WAIVER),
+    "140011": (SIH_STORED_QUOTE, False, SIH_STORED_QUOTE, "IL", WAIVER),
+    # clause B: Providence WA x2, IRMC, Gundersen Boscobel, Iredell (IRMC's application)
+    "500077": (PROVIDENCE_QUOTE, True, PROVIDENCE_WA, "WA", BAND),
+    "500002": (PROVIDENCE_HELD_QUOTE, True, PROVIDENCE_WA, "WA", BAND),
+    "390173": (IRMC_QUOTE, True, IRMC_QUOTE, "PA", BAND),
+    "521344": (GUNDERSEN_QUOTE, True, GUNDERSEN_QUOTE, "WI", BAND),
+    "340039": (IREDELL_QUOTE, True, IREDELL_IRMC_FORM, "NC", BAND),
+    # not hit: New York Catholic Health, an above-150% liquid-only exemption (the owner's call)
+    "330141": (CATHOLIC_LI_QUOTE, True, CATHOLIC_LI, "NY", None),
+    "330279": (CATHOLIC_QUOTE, True, CATHOLIC_HEALTH, "NY", None),
+}
+
+
+@pytest.mark.parametrize("ccn", sorted(ASSET_ATLAS_HITS))
+def test_asset_test_problem_on_every_sheet_the_diagnosis_hit(ccn):
+    quote, value, document, state, expected = ASSET_ATLAS_HITS[ccn]
+    assert asset_clause(quote, value, document, state) == expected
+
+
+def test_verify_sheet_drops_only_thedacares_asset_test():  # 521326
+    from waive.atlas.verify import ASSET_CLINIC_WAIVER_REASON
+
+    sheet = with_bool("eligibility.asset_test", False, THEDACARE_QUOTE)
+    report = verify_sheet(sheet, {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + THEDACARE_APPENDIX_B})
+    assert report.rejected == [("eligibility.asset_test", ASSET_CLINIC_WAIVER_REASON)]
+    assert verdict("eligibility.asset_test", False, THEDACARE_QUOTE) == ASSET_CLINIC_WAIVER_REASON
+
+
+def test_verify_sheet_drops_only_providences_asset_test():  # 500077
+    from waive.atlas.verify import ASSET_INCOME_BAND_REASON
+
+    sheet = with_bool("eligibility.asset_test", True, PROVIDENCE_QUOTE)
+    report = verify_sheet(sheet, {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + PROVIDENCE_WA})
+    assert report.rejected == [("eligibility.asset_test", ASSET_INCOME_BAND_REASON)]
+    # Without the band sentence the same field passes: the quote alone says assets are used.
+    assert verify_sheet(sheet, {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + PROVIDENCE_MT}).ok
 
 
 WAUCHULA_TABLE = (

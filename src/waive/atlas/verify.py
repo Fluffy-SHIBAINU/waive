@@ -9,7 +9,7 @@ from functools import partial
 from typing import Any
 
 from waive.atlas.schema import DiscountTier, DocType, Layer, ProcedureSheet, SubmitMethod
-from waive.atlas.states import CODE_OF_NAME, STATE_CODE, STATE_NAME, code_tokens
+from waive.atlas.states import CODE_OF_NAME, STATE_CODE, STATE_NAME, US_STATES, code_tokens
 
 MIN_QUOTE_CHARS = 12
 
@@ -584,6 +584,229 @@ def quote_supports_asset_test(quote: str, value: bool) -> bool:
         # unless the quote exempts some assets, which means the rest are looked at.
         return _ASSET_TESTED.search(text) is not None and (not negated or partial)
     return negated and not partial
+
+
+# Publication audit 2 (task 7.20): asset_test quoted from the wrong place. ThedaCare New London
+# (521326) published false from the NHSC clinics' sliding-fee waiver ("Asset testing is not
+# required for financial assistance for NHSC facilities"), which covers the listed clinics, not the
+# hospital. Providence Holy Family (500077) published true from a general sentence while the same
+# paragraph says "assets will not be considered for households under 300% of the federal poverty
+# level". asset_test is not an income rule: either reason drops the field and never holds the sheet.
+ASSET_CLINIC_WAIVER_REASON = (
+    "quote is the asset waiver of the NHSC clinics' sliding fee, not the hospital's policy"
+)
+ASSET_INCOME_BAND_REASON = (
+    "the policy leaves assets out for some incomes; a yes-or-no asset test misstates it"
+)
+# The sentences of a normalised quote or document: after . ; ? or !, at a bullet, at a spaced *.
+_ASSET_SENTENCES = re.compile(r"(?<=[.;?!])\s+|[•▪]|\s\*\s")
+# The federal clinic programs whose sliding fee bars an asset test: the National Health Service
+# Corps ("National Health Services Corps (NHSC)" in Southern Illinois Healthcare's form) and
+# Michigan's State Loan Repayment Program, which copies it.
+_NHSC_PROGRAM = (
+    r"(?:nhsc|national health services? corps?(?:\s*\(nhsc\))?|mslrp"
+    r"|(?:michigan\s+)?state loan repayment program(?:\s*\(mslrp\))?)"
+)
+# The program as the waiver's object: "for NHSC facilities.", "at MSLRP clinic sites.", "for
+# National Health Services Corps (NHSC) Location at SIH Primary Care ...". It must end the clause
+# (or lead into " at <sites>"), so "for NHSC facilities and the hospital" does not count.
+_NHSC_PROGRAM_OBJECT = re.compile(
+    rf"\b(?:for|at)\s+(?:the\s+)?{_NHSC_PROGRAM}\s+(?:certified\s+|approved\s+|participating\s+)?"
+    r"(?:clinic\s+)?(?:facilit(?:y|ies)|sites?|locations?|clinics?|program)\b"
+    r"(?=\s*(?:[.;,:)\"\]]|$)|\s+at\b)"
+)
+_NAMES_A_HOSPITAL = re.compile(r"\bhospitals?\b|\bmedical cent(?:er|re)s?\b")
+_CLAUSE_BREAK = re.compile(r"[,;:]")
+# What the other sentences of a waiver quote must not name: a quote that also states the
+# hospital's own rule ("Eligibility is determined by household income and family size only", "We
+# do not ask about savings") is not the waiver alone.
+_ASSET_OR_ELIGIBILITY_WORDS = re.compile(
+    r"\bassets?\b|\bresources\b|\bsavings\b|\bnet worth\b|\bmeans[- ]test|\bincome\b|\beligib"
+)
+
+
+def _nhsc_waiver_sentence(sentence: str) -> bool:
+    """Whether a normalised sentence leaves assets out for the NHSC (or MSLRP) program's sites:
+    the program follows the negation within the clause (no , ; or : between them), and no
+    hospital or medical center is named. "Assets are not considered ..., in keeping with the
+    sliding fee requirements for NHSC sites" is the hospital's own rule."""
+    negation = _ASSET_NEGATED.search(sentence)
+    if negation is None or _NAMES_A_HOSPITAL.search(sentence):
+        return False
+    program = _NHSC_PROGRAM_OBJECT.search(sentence, negation.start())
+    return program is not None and not _CLAUSE_BREAK.search(
+        sentence[negation.end() : program.start()]
+    )
+
+
+def asset_waiver_for_clinics_only(quote: str, value: bool) -> bool:
+    """asset_test=False quoted from an NHSC (or MSLRP) clinic's asset waiver: of the quote's
+    sentences (every " || " span, split into sentences), one is the waiver and none of the others
+    names assets, income or eligibility. The quote is read alone, never widened into the document,
+    so a quote cut before "for NHSC facilities" stays."""
+    if value:
+        return False
+    sentences = [
+        sentence
+        for span in quote.split(SPAN_SEPARATOR)
+        for sentence in _ASSET_SENTENCES.split(normalize(span))
+        if sentence.strip()
+    ]
+    waivers = [sentence for sentence in sentences if _nhsc_waiver_sentence(sentence)]
+    others = [sentence for sentence in sentences if sentence not in waivers]
+    return bool(waivers) and not any(_ASSET_OR_ELIGIBILITY_WORDS.search(other) for other in others)
+
+
+# An income band exemption, a closed sentence template:
+#   [lead-in] <assets left out> [filler] for|to|on|if|when|where <band> [tail]
+_BAND_FPL_PERCENT = r"(?:\d{2,3}(?:\.\d+)?\s?%|\d{2,3} percent)"
+# A bare asset subject: never a category ("retirement assets", "liquid assets"), never "the
+# first $10,000 of assets".
+_BARE_ASSETS = (
+    r"(?<!retirement )(?<!liquid )(?<!business )(?<!exempt )(?<!excluded )(?<!protected )"
+    r"(?<!certain )(?<!other )(?<!of )"
+    r"(?:an? asset test(?:ing)?|asset test(?:ing)?|(?:monetary\s+)?assets)"
+)
+# Assets left out. "Proof of assets" counts only in IRMC's "does not apply": "proof of assets is
+# not required" waives a document, not the test.
+_ASSETS_LEFT_OUT = (
+    r"(?<![a-z])proof of assets\s+(?:does|do)\s+not\s+apply\b|"
+    rf"(?<![a-z]){_BARE_ASSETS}\s+(?:(?:will|shall|does|do|is|are)\s+)?not\s+(?:be\s+)?"
+    r"(?:considered|counted|used|required|applicable|apply|applied|reviewed|evaluated"
+    r"|taken into account)\b"
+    r"|\bnot\s+(?:perform|conduct|require|use|consider)\s+(?:an?\s+)?(?:asset test(?:ing)?|assets)\b"
+    r"|\bno asset test(?:ing)?\b"
+)
+_EXEMPTION_FILLER = (
+    r"(?:\s+(?:in|when) determining (?:assistance|eligibility)|\s+to determine eligibility)?"
+)
+_BAND_PERSON = (
+    r"(?:households?|famil(?:y|ies)|patients?|applicants?|individuals?|persons?|guarantors?"
+    r"|an?\s+(?:patient|applicant|individual|household))\b"
+)
+# Below-type comparators only: an exemption above a band (New York's Catholic Health, "greater
+# than 150%") may sit wholly above the help a sheet gives.
+_BAND_BELOW = (
+    r"(?:under|below|less than|at or below|at, or below,|up to|not exceeding"
+    r"|no (?:more|greater) than|equal to or less than|less than or equal to)"
+)
+# The band: a person word, at most 60 characters with no asset or resource word and no comma, a
+# comparator and a poverty-level percentage. "family assets in excess of 600% of the FPL" is an
+# asset limit, not a band.
+_INCOME_BAND = (
+    rf"{_BAND_PERSON}(?:(?!asset|resource)[^.;,]|,\s*or\b|, or below,){{0,60}}?"
+    rf"\b{_BAND_BELOW}\s+(?:the\s+)?{_BAND_FPL_PERCENT}(?:\s+of)?(?:\s+the)?"
+    r"(?:\s+(?:current|most current))?\s*(?:fpl|fpg|federal poverty|poverty)"
+)
+_BAND_EXEMPTION = re.compile(
+    rf"(?:{_ASSETS_LEFT_OUT}){_EXEMPTION_FILLER}\s+(?:for|to|on|if|when|where)\s+(?:{_INCOME_BAND})"
+)
+# After the band: nothing that narrows it ("who are Medicare beneficiaries", "for services at
+# Memorial Family Clinic", "and no other insurance"), except Providence's "except for ... patients".
+_BAND_TAIL_OK = re.compile(
+    r"^\s*(?:(?:levels?|guidelines?|standards?|limits?|income guidelines?)\b)?[\s._)*;]*"
+    r"(?:,?\s*except for (?:[a-z]+ ){0,3}patients\b.*"
+    r"|when determining eligibility(?: for [a-z ]{0,40})?[\s._)*]*)?$"
+)
+# Before the exemption, from the last list mark or the sentence start: no scope. Only "o", "4",
+# "4.", "a." and bullets are list marks; a dash or a bracket labels a row ("Professional fees -
+# assets ...", "Medicaid pending accounts - ").
+_BAND_LIST_MARK = re.compile(r"(?<!\S)(?:o|\d+\.?|[a-z]\.)(?=\s)|[•▪]")
+_BAND_LEAD_OK = re.compile(
+    r"^[\s(_*]*(?:(?:also|however|additionally|note|further(?:more)?),?:?\s*|[a-z]+ will\s+)?"
+    r"[\s(_*]*$"
+)
+_BAND_LEAD_SCOPE = re.compile(
+    r"\b(?:campus|clinics?|centers?|locations?|sites?|facilit(?:y|ies)|departments?|programs?"
+    r"|services)\b"
+)
+# Another path or program, not the FAP's band.
+_BAND_OTHER_PATH = re.compile(r"presum|catastroph|self-pay|prompt[- ]pay|uninsured discount")
+_BAND_MEDICAID = re.compile(r"medicaid|medical assistance|\bchip\b")
+# A clinic program or a list of sites, in the sentence or the one on either side (Bellin's NHSC
+# service areas, AdventHealth's "rural facilities and clinics", Aspirus's "at these facilities").
+_CLINIC_SCOPE = re.compile(
+    r"\bnhsc\b|\bnational health services? corps?\b|\bmslrp\b|\bstate loan repayment program\b"
+    r"|\brural health clinics?\b|\brural (?:facilities|clinics)\b"
+    r"|\bfederally qualified\b|\bfqhc\b|\bservice areas? that participate\b"
+    r"|\bat (?:these|the following|those) (?:facilities|locations|sites|clinics)\b"
+)
+# A scope heading in the sentence before the band ("Exhibit C: Providence Centralia Hospital.",
+# "The following applies to the Community Health Center only: 1.").
+_SCOPE_HEADING = re.compile(
+    r"\b(?:exhibit|addendum|appendix|attachment)\b|\bappl(?:y|ies) (?:only )?to\b"
+)
+
+
+def _names_another_state(text: str, state: str) -> bool:
+    """Whether `text` names a US state other than `state` (a system policy's addendum for another
+    state's facilities). Virginia inside West Virginia, and Washington in "Washington, D.C.", are
+    not other states."""
+    own = US_STATES.get((state or "").upper())
+    for name in US_STATES.values():
+        if name != own and re.search(rf"\b{name}\b", text):
+            if name == "virginia" and own == "west virginia":
+                continue
+            if name == "washington" and re.search(r"washington,? d\.?c|district of columbia", text):
+                continue
+            return True
+    return False
+
+
+def band_exemptions(text: str, state: str | None = None) -> list[str]:
+    """The normalised sentences of `text` that leave assets out for every reader under an income
+    level, in the closed template above, outside any clinic, scope-heading or other-state scope:
+    "also, assets will not be considered for households under 300% of the federal poverty level,
+    except for medicare patients ..." (Providence WA)."""
+    sentences = _ASSET_SENTENCES.split(normalize(text))
+    found = []
+    for index, sentence in enumerate(sentences):
+        match = _BAND_EXEMPTION.search(sentence)
+        if not match or not _BAND_TAIL_OK.match(sentence[match.end() :]):
+            continue
+        full = sentence[: match.start()]
+        marks = list(_BAND_LIST_MARK.finditer(full))
+        lead = full[marks[-1].end() :] if marks else full
+        if not _BAND_LEAD_OK.match(lead) or _BAND_LEAD_SCOPE.search(full):
+            continue
+        # A heading introducing a list: "Physician Practice Sliding Fee Program: o Assets ...".
+        if marks and full[: marks[-1].start()].rstrip().endswith(":"):
+            continue
+        if _BAND_OTHER_PATH.search(sentence) or _BAND_MEDICAID.search(full + match.group(0)):
+            continue
+        beside = " ".join(sentences[max(0, index - 1) : index + 2])
+        if _CLINIC_SCOPE.search(beside) or (
+            state is not None and _names_another_state(beside, state)
+        ):
+            continue
+        if index and _SCOPE_HEADING.search(sentences[index - 1]):
+            continue
+        found.append(sentence)
+    return found
+
+
+def assets_left_out_for_an_income_band(
+    quote: str, value: bool, document_text: str, state: str | None = None
+) -> bool:
+    """asset_test=True while the quote or its cited document says assets are not looked at for
+    anyone under an income level."""
+    if not value:
+        return False
+    return bool(band_exemptions(quote, state) or band_exemptions(document_text, state))
+
+
+def asset_test_problem(
+    quote: str, value: bool, document_text: str, state: str | None = None
+) -> str | None:
+    """Why an asset_test value its quote supports still misstates the hospital's policy, or None:
+    false read from the NHSC clinics' waiver, or true against the cited policy's own income-band
+    exemption. It only ever drops the field; it never writes the other value (Providence's
+    Medicare-only test, and an asset test above the band, do not fit one boolean)."""
+    if asset_waiver_for_clinics_only(quote, value):
+        return ASSET_CLINIC_WAIVER_REASON
+    if assets_left_out_for_an_income_band(quote, value, document_text, state):
+        return ASSET_INCOME_BAND_REASON
+    return None
 
 
 INSURED_REASON = "quote does not say whether insured patients are covered"
@@ -2327,6 +2550,12 @@ def verify_sheet(
             cited.quote or "", bool(cited.value)
         ):
             report.rejected.append((path, ASSET_REASON))
+        elif path == "eligibility.asset_test" and (
+            reason := asset_test_problem(
+                cited.quote or "", bool(cited.value), text, sheet.hospital.state
+            )
+        ):
+            report.rejected.append((path, reason))
         elif path == "eligibility.residency" and (
             reason := residency_problem(cited.value, cited.quote or "")
         ):
