@@ -1126,6 +1126,25 @@ _AGB_CAP_KEPT = [
     "to the amount we generally bill insured patients.",
     "All eligible patients, including patients with insurance, receive care discounted to the "
     "amount we generally bill insured patients.",
+    # Close variants: a possessive, "are covered by a health plan", "with or without a health
+    # plan", "including those with coverage".
+    "Patients may apply regardless of their coverage and will not be responsible for paying more "
+    "than the amount we generally bill insured patients.",
+    "Regardless of the patient’s coverage status, charges are limited to the amount we generally "
+    "bill insured patients.",
+    "Every FAP-eligible patient, whether or not they are covered by a health plan, will receive "
+    "care discounted to the amount the hospital generally bills patients with insurance.",
+    "Whether or not the patient is covered by insurance, charges are limited to the amount we "
+    "generally bill patients having insurance coverage.",
+    "Eligible patients with or without a health plan will receive care discounted to the amount "
+    "we generally bill insured patients.",
+    "Eligible patients, including those with coverage, receive care discounted to the amount we "
+    "generally bill insured patients.",
+    # "* " and "+ " list marks.
+    "* Uninsured patients * Patients whose health plan leaves a balance * Care is discounted to "
+    "the amount we generally bill insured patients",
+    "+ Uninsured patients + Patients whose health plan leaves a balance + Care is discounted to "
+    "the amount we generally bill insured patients",
 ]
 
 
@@ -1161,7 +1180,8 @@ def test_agb_cap_in_other_words_keeps_a_glyph_list(glyph):
 @pytest.mark.parametrize(
     "joint",
     [". ", "; ", " || ", *(f" {glyph} " for glyph in _LIST_GLYPHS), ": ", " - ", "\n", "\t",
-     " (a) ", " 1) ", " (1) ", ", and ", ", but ", ", while ", ", however ", ", although ",
+     " (a) ", " 1) ", " (1) ", " * ", " + ", ", and ", ", but ", ", while ", ", however ",
+     ", although ",
      ", so "],
 )  # fmt: skip
 def test_agb_cap_in_other_words_steps_aside_at_a_clause_boundary(joint):

@@ -761,7 +761,7 @@ _COMPARISON = re.compile(
     r"|equal to|equivalent to|discounted to|reduced to)\b"
 )
 # A clause boundary inside the quote: "." or ";" before more text, the " || " join, a list glyph,
-# a one-character list marker ("(a) ", "1) ", "(1) "), a colon or " - " before more text, and
+# a list mark ("(a) ", "1) ", "(1) ", "* ", "+ "), a colon or " - " before more text, and
 # ", and|but|while|however|although|so". Another clause may name insured patients in words
 # _INSURED_WORDS does not list (health plan, insurer). The glyphs are escaped so none can vanish:
 # the bullets, the middle dot, the Symbol font's Private Use Area bullets (U+F0B7, U+F0A7,
@@ -771,7 +771,7 @@ _CAP_CLAUSE_BOUNDARY = re.compile(
     r"[.;](?=\s+\S)|\s\|\|\s"
     r"|[\u2022\u25cf\u25aa\u25e6\u25a0\u27a2\u00b7\uf0b7\uf0a7\uf0fc\uf0d8\uf076\u2713\u25cb"
     r"\u25ba\u2756\u2219]"
-    r"|(?:^|\s)\(?[a-z0-9]\)\s|:\s+\S|\s-\s"
+    r"|(?:^|\s)(?:\(?[a-z0-9]\)|[*+])\s|:\s+\S|\s-\s"
     r"|,\s*(?:and|but|while|however|although|so)\b"
 )
 # Spellings of words _INSURED_WORDS counts that it misses: "out of pocket" with spaces or U+2010,
@@ -782,14 +782,15 @@ _INSURED_WORD_VARIANTS = re.compile(
 # A PDF line-end hyphen with a space on one or both sides, between letters: "co- payments",
 # "co -pays", "deduct- ibles", "insur- ance", "in- sured", "coin- surance".
 _HYPHEN_SPLIT = re.compile(r"(?<=[a-z])(?:\s+[\-\u2010]\s*|[\-\u2010]\s+)(?=[a-z])")
-# Insured patients named as helped in coverage words: "with or without (health) coverage",
-# "regardless of coverage (status)", "whether or not they have (health) coverage", "including
-# those with a health plan".
+# Insured patients named as helped in coverage words: "with or without a health plan / (health)
+# coverage", "regardless of (their) coverage (status)", "whether or not they have (health)
+# coverage / are covered by a health plan", "including those with a health plan / coverage".
 _COVERAGE_HELPED = re.compile(
-    r"\bwith or without (?:health )?coverage\b"
-    r"|\bregardless of (?:insurance|coverage)(?: status)?\b"
-    r"|\bwhether or not (?:they|you|the patient) (?:has|have) (?:health )?(?:insurance|coverage)\b"
-    r"|\bincluding (?:those|patients) with (?:a health plan|commercial coverage|insurance)\b"
+    r"\bwith or without (?:a health plan|(?:health )?coverage)\b"
+    r"|\bregardless of (?:(?:their|your|the patient's) )?(?:insurance|coverage)(?: status)?\b"
+    r"|\bwhether or not (?:they|you|the patient) (?:(?:has|have) (?:health )?(?:insurance|coverage)"
+    r"|(?:is|are) covered by (?:a health plan|insurance))\b"
+    r"|\bincluding (?:those|patients) with (?:a health plan|(?:commercial )?coverage|insurance)\b"
 )
 
 
