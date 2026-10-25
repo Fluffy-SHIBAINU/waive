@@ -4852,6 +4852,28 @@ def test_balance_c_look_back_only_when_the_quote_starts_at_a_row_label():
     )
 
 
+def test_balance_tables_quote_found_only_through_squashing_never_reads_the_document():
+    # The document writes the bands without spaces ("201%-300%"): quote_found finds the rows only
+    # in its hyphen- and space-squashed form, so the quote has no position in the document and the
+    # header before it is never read. The same rows written as quoted are read through it.
+    from waive.atlas.verify import BALANCE_COLUMNS_REASON, tiers_split_by_balance
+
+    rows = "201% - 300% 50% 75% 301% - 400% 25% 50%"
+    bands = [("200", "300", 50), ("300", "400", 25)]
+    tiers = balance_tiers(*bands)
+    spaced = "Charges under $1,000 $1,000 and over " + rows + " end"
+    squashed = "Charges under $1,000 $1,000 and over 201%-300% 50% 75% 301%-400% 25% 50% end"
+    assert quote_found(rows, spaced) and tiers_split_by_balance(rows, tiers, spaced)
+    assert quote_found(rows, squashed)
+    assert normalize(squashed).find(normalize(rows)[:80]) == -1
+    assert not tiers_split_by_balance(rows, tiers, squashed)
+    for document, expected in ((spaced, [BALANCE_COLUMNS_REASON]), (squashed, [])):
+        docs = {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + "\n" + document + "\n"}
+        report = verify_sheet(with_tiers_in(rows, bands, "WI"), docs)
+        tiers_reasons = [r for path, r in report.rejected if path == "eligibility.discount_tiers"]
+        assert tiers_reasons == expected
+
+
 def test_balance_f_no_words_between_the_header_and_the_label():
     from waive.atlas.verify import tiers_split_by_balance
 
@@ -4900,6 +4922,31 @@ def test_balance_tables_keep_income_ranges_right_before_the_rows():
         BALANCE_SCALE, tiers, BALANCE_INCOME_RANGES + BALANCE_SCALE + " end"
     )
     assert not tiers_split_by_balance(BALANCE_INCOME_RANGES + BALANCE_SCALE, tiers)
+
+
+# Monthly income limits as $0-based ranges for each household size: every range ends below
+# $10,000, so D2 does not apply.
+BALANCE_MONTHLY_INCOME_RANGES = (
+    "Monthly Income Limits Household Size Free Care Discounted Care 1 $0 - $2,660 $2,661 - $5,320 "
+    "2 $0 - $3,607 $3,608 - $7,213 "
+)
+
+
+@pytest.mark.xfail(strict=True, reason="rule.md, risks after the narrowing, item 1")
+@pytest.mark.parametrize("in_quote", [True, False], ids=["in-the-quote", "look-back"])
+def test_balance_tables_monthly_income_ranges_right_before_the_rows_are_a_residual(in_quote):
+    # rule.md's "risks after the narrowing", item 1: $0-based income ranges followed directly by a
+    # two-column scale, with no heading or column heads between, read as a bill-size header. D2
+    # removes the annual ranges above; monthly ones end below $10,000 and still hold the sheet.
+    # No stored document has this layout.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    tiers = balance_tiers(("200", "300", 75), ("300", "400", 50))
+    if in_quote:
+        assert not tiers_split_by_balance(BALANCE_MONTHLY_INCOME_RANGES + BALANCE_SCALE, tiers)
+    else:
+        document = BALANCE_MONTHLY_INCOME_RANGES + BALANCE_SCALE + " end"
+        assert not tiers_split_by_balance(BALANCE_SCALE, tiers, document)
 
 
 def test_balance_tables_keep_tiling_income_ranges_for_two_family_sizes():
@@ -5001,6 +5048,48 @@ def test_balance_h_the_insured_tables_own_column_is_still_rejected():
 
     quote = BALANCE_SECOND_SKEPTIC_KEPT[4].values[0]
     assert tiers_split_by_balance(quote, balance_tiers(("200", "250", 50), ("250", "300", 30)))
+
+
+# Task 4 review, case 06b: an insured patients' table by balance after insurance, then the
+# uninsured patients' one-column table, whose 80/60/40 is stored. H read only the tier that
+# fires: 40 is a cell of the insured 301-400% row ("20% 30% 40%"), so the sheet was held.
+BALANCE_INSURED_THEN_UNINSURED = (
+    "Insured patients balance after insurance $1 - $999 $1,000 - $4,999 $5,000+ "
+    "201% - 250% 50% 60% 70% 251% - 300% 30% 40% 50% 301% - 400% 20% 30% 40% "
+    "Uninsured patients 201% - 250% 80% 251% - 300% 60% 301% - 400% 40%"
+)
+BALANCE_UNINSURED_BANDS = [("200", "250", 80), ("250", "300", 60), ("300", "400", 40)]
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        pytest.param(BALANCE_INSURED_THEN_UNINSURED, id="06b-40-is-an-insured-cell"),
+        pytest.param(
+            BALANCE_INSURED_THEN_UNINSURED.replace("30% 40% 50% 301%", "30% 60% 50% 301%"),
+            id="06b-60-and-40-are-insured-cells",
+        ),
+    ],
+)
+def test_balance_h_every_stored_tier_reads_its_own_row(quote):
+    # H, every tier: the stored 80 is no cell of the insured 201-250% row, so the tiers come from
+    # another table in the quote, however many of the other values the insured cells share.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*BALANCE_UNINSURED_BANDS))
+
+
+@pytest.mark.xfail(strict=True, reason="H cannot tell the two tables apart (fix round 1)")
+def test_balance_h_insured_cells_equal_to_every_uninsured_value_are_a_residual():
+    # Task 4 review, case 06c: the insured rows hold 80 and 60 as well, so every stored tier is a
+    # cell of its own insured row and the uninsured tiers read as the insured "$1,000+" column.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "Insured $1 - $999 $1,000+ 201% - 250% 50% 80% 251% - 300% 30% 60% "
+        "Uninsured 201% - 250% 80% 251% - 300% 60%"
+    )
+    assert not tiers_split_by_balance(quote, balance_tiers(("200", "250", 80), ("250", "300", 60)))
 
 
 _MISREAD_TIER_SHEETS = [

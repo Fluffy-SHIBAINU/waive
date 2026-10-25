@@ -668,30 +668,26 @@ def tiers_split_by_balance(
 ) -> bool:
     """Whether the quoted table gives each income band one discount per bill-size column: a
     header row of two or more dollar heads that tile a scale of bills sits right above the
-    table's first row (dollar_columns), and a stored tier's own row holds exactly one percentage
-    per head, not all the same, its stored percentage among them. One percentage per band then
-    holds one column only, and the reader's bill decides which: Columbus Community Hospital
-    (521338) published 70/60/57/57, the "$ 1 - 1000" column, from a table whose "$ 10,000+"
-    column gives 100% in every band from 201% to 400%.
+    table's first row (dollar_columns), a stored tier's own row holds exactly one percentage
+    per head, not all the same, and every stored tier with a row of its own has its percentage
+    among that row's cells. One percentage per band then holds one column only, and the
+    reader's bill decides which: Columbus Community Hospital (521338) published 70/60/57/57,
+    the "$ 1 - 1000" column, from a table whose "$ 10,000+" column gives 100% in every band
+    from 201% to 400%.
 
     A row whose percentages are all the same ("200% or Less 100% 100% 100% 100%") does not
     depend on the bill. Income amounts by family size are not a header: they sit inside or after
-    the rows, end above $10,000, or sit over a row of band labels with no cells. Stored tiers
-    that are no cells of their rows come from another table in the quote."""
+    the rows, end above $10,000, or sit over a row of band labels with no cells. A stored tier
+    that is no cell of its row comes from another table in the quote, as an uninsured column
+    after an insured table by balance does."""
     text = normalize(quote)
     heads = dollar_columns(text, document_text)
     if heads < 2:
         return False
-    for tier in tiers:
-        cells = row_cells(text, tier)
-        if (
-            cells
-            and len(cells) == heads
-            and len(set(cells)) >= 2
-            and Decimal(tier.discount_percent) in cells
-        ):
-            return True
-    return False
+    rows = [(tier, row_cells(text, tier)) for tier in tiers]
+    if any(cells and Decimal(tier.discount_percent) not in cells for tier, cells in rows):
+        return False
+    return any(cells and len(cells) == heads and len(set(cells)) >= 2 for _, cells in rows)
 
 
 CEILING_REASON = "quote states an eligibility ceiling for any assistance, not a free-care band"
