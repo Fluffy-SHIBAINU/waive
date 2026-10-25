@@ -607,23 +607,41 @@ def _row_of_its_own(text: str, label: re.Match[str]) -> bool:
     return _PERCENT_RUN.search(text[label.end() : end]) is not None
 
 
-def _tier_band_labels(text: str, tier: DiscountTier) -> list[re.Match[str]]:
-    """Every row labelled with the tier's own band in a normalized table ("201% - 250%" for
-    200-250), in order: the first is the tier's own row, any later one another table's."""
+def _tier_band_label(text: str, tier: DiscountTier) -> re.Match[str] | None:
+    """The tier's own row: the first label of its band in a normalized table ("201% - 250%" for
+    200-250, else "200% - 250%"), or None."""
     low, high = int(tier.min_fpl_exclusive), int(tier.max_fpl_inclusive)
     for start in (low + 1, low):
-        labels = list(re.finditer(_ROW_LABEL.format(low=start, high=high), text))
-        if labels:
-            return labels
-    return []
+        label = re.search(_ROW_LABEL.format(low=start, high=high), text)
+        if label is not None:
+            return label
+    return None
 
 
-def _cells_after(text: str, label: re.Match[str]) -> list[Decimal]:
-    """The percentages that follow a row label (past an optional "of FPL"), one after another,
-    up to the next row's label."""
+def _tier_band_labels(text: str, tier: DiscountTier) -> list[re.Match[str]]:
+    """Every row labelled with the tier's band, written from either end ("201% - 250%" or "200%
+    - 250%" for 200-250), in order of position."""
+    low, high = int(tier.min_fpl_exclusive), int(tier.max_fpl_inclusive)
+    labels = (
+        label
+        for start in (low + 1, low)
+        for label in re.finditer(_ROW_LABEL.format(low=start, high=high), text)
+    )
+    return sorted(labels, key=lambda label: label.start())
+
+
+# The one word a later table may write between a row's label and its first cell.
+_LATER_ROW_WORD = re.compile(r" discount(?:ed)?\b")
+
+
+def _cells_after(text: str, label: re.Match[str], *, discount_word: bool = False) -> list[Decimal]:
+    """The percentages that follow a row label (past an optional "of FPL", and with
+    `discount_word` an optional "discount"), one after another, up to the next row's label."""
     at = label.end()
     if unit := _ROW_LABEL_UNIT.match(text, at):
         at = unit.end()
+    if discount_word and (word := _LATER_ROW_WORD.match(text, at)):
+        at = word.end()
     cells: list[Decimal] = []
     while (cell := _ROW_CELL.match(text, at)) and not _CELL_STARTS_A_LABEL.match(text, cell.end()):
         cells.append(Decimal(cell.group(1)))
@@ -636,21 +654,34 @@ def row_cells(text: str, tier: DiscountTier) -> list[Decimal] | None:
     row's label ("351% - 400% 57% 57% 65% 100%" gives 57, 57, 65, 100), or None when no row
     carries the tier's band as its label. Unlike _row_percents, it never reads on into the next
     row."""
-    labels = _tier_band_labels(text, tier)
-    return _cells_after(text, labels[0]) if labels else None
+    label = _tier_band_label(text, tier)
+    return _cells_after(text, label) if label is not None else None
 
 
-def _single_column_after(text: str, tiers: list[DiscountTier]) -> bool:
-    """Whether every stored tier's band also labels a later row whose only cell is the stored
-    percentage: a one-column table after the one by bill size (the uninsured patients' scale
-    after the insured patients' table by balance) holds every stored value."""
-    return all(
-        any(
-            _cells_after(text, label) == [Decimal(tier.discount_percent)]
-            for label in _tier_band_labels(text, tier)[1:]
-        )
-        for tier in tiers
-    )
+def _held_by_a_later_table(text: str, tier: DiscountTier) -> bool:
+    """Whether the tier's band also labels a row after the tier's own one, in another table,
+    whose first cell is the stored percentage: "201% - 250% 80%", "200% - 250% 80%", "201% -
+    250% 80% 20%" with the patient's share beside it, or "201% - 250% discount 80%". A row that
+    repeats the tier's own row is the same table printed again, not another one."""
+    own = _tier_band_label(text, tier)
+    if own is None:
+        return False
+    own_cells = _cells_after(text, own)
+    percent = Decimal(tier.discount_percent)
+    for label in _tier_band_labels(text, tier):
+        if label.start() <= own.start():
+            continue
+        cells = _cells_after(text, label, discount_word=True)
+        if cells and cells[0] == percent and cells != own_cells:
+            return True
+    return False
+
+
+def _later_table_holds_every_tier(text: str, tiers: list[DiscountTier]) -> bool:
+    """Whether a table after the one by bill size holds every stored tier
+    (_held_by_a_later_table): the uninsured patients' scale after the insured patients' table
+    by balance."""
+    return all(_held_by_a_later_table(text, tier) for tier in tiers)
 
 
 def dollar_columns(text: str, document_text: str | None = None) -> int:
@@ -697,8 +728,8 @@ def tiers_split_by_balance(
     depend on the bill. Income amounts by family size are not a header: they sit inside or after
     the rows, end above $10,000, or sit over a row of band labels with no cells. A stored tier
     that is no cell of its row comes from another table in the quote, as an uninsured column
-    after an insured table by balance does; so do tiers that a later one-column table holds
-    every one of, even when the insured cells share their values (_single_column_after)."""
+    after an insured table by balance does; so do tiers that a later table holds every one of,
+    even when the insured cells share their values (_later_table_holds_every_tier)."""
     text = normalize(quote)
     heads = dollar_columns(text, document_text)
     if heads < 2:
@@ -706,7 +737,7 @@ def tiers_split_by_balance(
     rows = [(tier, row_cells(text, tier)) for tier in tiers]
     if any(cells and Decimal(tier.discount_percent) not in cells for tier, cells in rows):
         return False
-    if _single_column_after(text, tiers):
+    if _later_table_holds_every_tier(text, tiers):
         return False
     return any(cells and len(cells) == heads and len(set(cells)) >= 2 for _, cells in rows)
 

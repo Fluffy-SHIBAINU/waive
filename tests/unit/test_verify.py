@@ -5118,6 +5118,89 @@ def test_balance_tables_count_a_one_cell_row_only_after_the_tiers_own_row():
     assert tiers_split_by_balance(quote, tiers)
 
 
+# Task 4 re-review: close variants of 06c, the uninsured patients' table after the insured one.
+BALANCE_INSURED_ROWS = "Insured $1 - $999 $1,000+ 201% - 250% 50% 80% 251% - 300% 30% 60% "
+# K2: the uninsured rows labelled from the low end of each band.
+BALANCE_UNINSURED_LOW_START = BALANCE_INSURED_ROWS + "Uninsured 200% - 250% 80% 250% - 300% 60%"
+# K3: the uninsured table with the patient's share beside each discount.
+BALANCE_UNINSURED_PATIENT_PAYS = (
+    BALANCE_INSURED_ROWS + "Uninsured Discount Patient pays 201% - 250% 80% 20% 251% - 300% 60% 40%"
+)
+# K6: the word "discount" between each uninsured row's label and its percentage.
+BALANCE_UNINSURED_DISCOUNT_WORD = (
+    BALANCE_INSURED_ROWS + "Uninsured 201% - 250% discount 80% 251% - 300% discount 60%"
+)
+BALANCE_UNINSURED_TIERS = [("200", "250", 80), ("250", "300", 60)]
+
+BALANCE_UNINSURED_TABLE_KEPT = [
+    pytest.param(BALANCE_UNINSURED_LOW_START, BALANCE_UNINSURED_TIERS, id="K2-labels-from-the-low-end"),
+    pytest.param(BALANCE_UNINSURED_PATIENT_PAYS, BALANCE_UNINSURED_TIERS, id="K3-patient-pays-column"),
+    pytest.param(BALANCE_UNINSURED_DISCOUNT_WORD, BALANCE_UNINSURED_TIERS, id="K6-the-word-discount"),
+    # Kept already before the re-review, pinned as they are.
+    pytest.param(
+        "Uninsured 201% - 250% 80% 251% - 300% 60% Insured $1 - $999 $1,000+ 201% - 250% 50% 80% 251% - 300% 30% 60%",
+        BALANCE_UNINSURED_TIERS, id="K1-uninsured-table-before-the-insured-one",
+    ),
+    pytest.param(
+        BALANCE_INSURED_ROWS + "Uninsured 201% to 250% of FPL 80% 251% to 300% of FPL 60%",
+        BALANCE_UNINSURED_TIERS, id="K4-labels-with-to-and-of-fpl",
+    ),
+    pytest.param(
+        "Insured $1 - $999 $1,000+ 201% - 250% 50% 80% 251% - 300% 30% 60% || Uninsured 201% - 250% 80% || 251% - 300% 60%",
+        BALANCE_UNINSURED_TIERS, id="K5-uninsured-table-joined-from-spans",
+    ),
+    pytest.param(
+        "Hospital Balance $1 - $999 $1,000+ 201% - 300% 50% 75% 301% - 400% 25% 50% Physician 201% - 300% 40% 301% - 400% 20%",
+        [("200", "300", 40), ("300", "400", 20)], id="K7-physician-table-after-a-hospital-one-by-balance",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "bands"), BALANCE_UNINSURED_TABLE_KEPT)
+def test_balance_tables_keep_close_variants_of_an_uninsured_table_after_an_insured_one(
+    quote, bands
+):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands))
+
+
+BALANCE_LATER_ROWS_HELD = [
+    pytest.param(
+        "Hospital Balance $1 - $999 $1,000+ 201% - 300% 50% 75% 301% - 400% 25% 50% Physician 201% - 300% 40% 301% - 400% 20%",
+        [("200", "300", 50), ("300", "400", 25)], id="K8-hospital-column-beside-a-physician-table-that-differs",
+    ),
+    pytest.param(
+        PRAIRIE_RIDGE_TABLE + " Summary 201% - 250% 70%",
+        PRAIRIE_RIDGE_BANDS, id="K10-a-later-summary-row-holds-one-stored-percentage",
+    ),
+    pytest.param(
+        PRAIRIE_RIDGE_TABLE + " " + PRAIRIE_RIDGE_TABLE,
+        PRAIRIE_RIDGE_BANDS, id="K12-the-table-printed-twice",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "bands"), BALANCE_LATER_ROWS_HELD)
+def test_balance_tables_still_reject_one_column_beside_later_rows_that_are_no_other_table(
+    quote, bands
+):
+    # K12: a later row that repeats the tier's own row is the same table printed again, not an
+    # uninsured table after it, even though its first cell is the stored percentage.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert tiers_split_by_balance(quote, balance_tiers(*bands))
+
+
+def test_balance_tables_read_the_word_discount_only_in_a_later_row():
+    # K6's word is read only where the uninsured table is sought: H still reads a row's cells
+    # right after its label.
+    from waive.atlas.verify import row_cells
+
+    tier = balance_tiers(("200", "250", 80))[0]
+    assert row_cells(normalize("201% - 250% discount 80%"), tier) == []
+
+
 _MISREAD_TIER_SHEETS = [
     ("HARDSHIP_TIER_REASON", CECIL_HARDSHIP, [(400, 450, 40), (450, 500, 35)], "MD",
      CECIL_HARDSHIP),
@@ -5156,6 +5239,10 @@ _TIER_SHEETS_READ_RIGHT = [
     (UVM_AWARDS, [(250, 400, 40)], "VT", UVM_AWARDS),
     (GRANDVIEW_SPANS, [(250, 300, 95), (300, 350, 89), (350, 400, 84)], "CO", GRANDVIEW_SPANS),
     (TOMAH_AGREEING_ROW, [(300, 400, 42)], "WI", TOMAH_AGREEING_ROW),
+    (BALANCE_UNINSURED_LOW_START, [(200, 250, 80), (250, 300, 60)], "WI",
+     BALANCE_UNINSURED_LOW_START),
+    (BALANCE_UNINSURED_PATIENT_PAYS, [(200, 250, 80), (250, 300, 60)], "WI",
+     BALANCE_UNINSURED_PATIENT_PAYS),
 ]  # fmt: skip
 
 
