@@ -1059,11 +1059,11 @@ def band_exemptions(text: str, state: str | None = None) -> list[str]:
 def assets_left_out_for_an_income_band(
     quote: str, value: bool, document_text: str, state: str | None = None
 ) -> bool:
-    """asset_test=True while the quote or its cited document says assets are not looked at for
-    anyone under an income level."""
-    if not value:
-        return False
-    return bool(band_exemptions(quote, state) or band_exemptions(document_text, state))
+    """asset_test=True while its cited document says assets are not looked at for anyone under an
+    income level. The document is read, never the quote alone: a quote that starts at the band
+    has no sentence before it, so a heading that scopes the band would go unseen (final review of
+    7.20, I1). The quote is part of the document, so a band it carries is read there."""
+    return value and bool(band_exemptions(document_text, state))
 
 
 def asset_test_problem(
@@ -2778,10 +2778,6 @@ def verify_sheet(
             report.rejected.append((path, FREE_BAND_FEE_REASON))
         elif path == "eligibility.free_care_max_fpl" and full_help_band_above(cited.value, text):
             report.rejected.append((path, FREE_LIMIT_BELOW_FULL_HELP_REASON))
-        elif path == "eligibility.free_care_max_fpl" and policy_contradicts_web_limit(
-            cited.value, cited.source_id or "", sheet_documents
-        ):
-            report.rejected.append((path, WEB_LIMIT_CONTRADICTED_REASON))
         elif path == "eligibility.free_care_max_fpl" and quotes_assistance_ceiling(
             cited.quote or ""
         ):
@@ -2793,6 +2789,11 @@ def verify_sheet(
             and normalize(cited.quote or "") in insured_table[1]
         ):
             report.rejected.append((path, INSURED_TABLE_REASON))
+        elif path == "eligibility.free_care_max_fpl" and policy_contradicts_web_limit(
+            cited.value, cited.source_id or "", sheet_documents
+        ):
+            # Last among the free-care reasons, so a field an older rule rejects keeps that reason.
+            report.rejected.append((path, WEB_LIMIT_CONTRADICTED_REASON))
         elif path == "eligibility.discount_tiers" and discount_range_in_quote(cited.quote or "") & {
             Decimal(tier.discount_percent) for tier in cited.value
         }:

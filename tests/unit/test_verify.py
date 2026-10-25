@@ -1696,7 +1696,7 @@ def test_asset_test_against_providences_300_percent_band_is_dropped():  # 500077
     assert asset_clause(PROVIDENCE_QUOTE, True, PROVIDENCE_WA, "WA") == BAND
 
 
-def test_assets_left_out_for_an_income_band_reads_the_quote_too():  # 521344, 390173
+def test_assets_left_out_for_an_income_band_reads_a_quoted_band():  # 521344, 390173
     from waive.atlas.verify import assets_left_out_for_an_income_band
 
     assert assets_left_out_for_an_income_band(GUNDERSEN_QUOTE, True, GUNDERSEN_QUOTE, "WI")
@@ -2047,6 +2047,23 @@ def test_asset_review_correct_wording_kept(case):
 def test_asset_review_control_still_dropped(case):
     cid, value, quote, document, state, expected = case
     assert asset_clause(quote, value, document, state) == expected
+
+
+@pytest.mark.parametrize(
+    ("heading", "percent"),
+    [("Physician Practice Sliding Fee Program:", 200), ("Medicaid Pending Accounts:", 138)],
+)
+def test_asset_band_quoted_without_its_heading_is_kept(heading, percent):
+    # K21 and K16 quoted from the band on (final review of 7.20, I1): the quote alone has no
+    # sentence before the band, so only the cited document shows the heading it sits under.
+    quote = (
+        f"Assets will not be considered for patients at or below {percent}% of the FPL. "
+        "Assets are considered for all other services."
+    )
+    document = f"{ASSET_GENERAL} {heading} \u2022 {quote}"
+    assert asset_clause(quote, True, document, "WA") is None
+    sheet = with_bool("eligibility.asset_test", True, quote)
+    assert verify_sheet(sheet, {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + "\n" + document}).ok
 
 
 @pytest.mark.xfail(strict=True, reason="an NHSC-site hospital the waiver does not name (residual)")
@@ -5853,6 +5870,28 @@ def test_verify_sheet_holds_a_web_free_care_limit_the_policy_contradicts():
     assert WEB_LIMIT_CONTRADICTED_REASON in HOLDING_REASONS
     # Without the policy the same field passes: no other rule reads the FAQ's 300 as wrong.
     assert verify_sheet(sheet, DOCS | {OWENSBORO_FAQ_ID: OWENSBORO_FAQ}).ok
+
+
+def test_verify_sheet_gives_a_web_page_ceiling_its_ceiling_reason():
+    # The web-limit hold is the last free-care reason (final review of 7.20, M1): a page's quote
+    # worded as a ceiling on any help keeps CEILING_REASON beside a policy it contradicts
+    # (constructed).
+    from waive.atlas.verify import CEILING_REASON, policy_contradicts_web_limit
+
+    quote = (
+        "Free or discounted care is available to patients with household income at or below 400% "
+        "of the federal poverty level."
+    )
+    page = quote + " Patients at or below 200% of the federal poverty level receive the most help."
+    policy = (
+        "Patients at or below 200% of the Federal Poverty Guidelines are eligible for 100% "
+        "assistance."
+    )
+    docs = {OWENSBORO_FAQ_ID: page, OWENSBORO_POLICY_ID: policy}
+    assert policy_contradicts_web_limit(Decimal(400), OWENSBORO_FAQ_ID, docs)
+    sheet = with_web_free_limit(400, quote, [OWENSBORO_POLICY_ID])
+    report = verify_sheet(sheet, DOCS | docs)
+    assert report.rejected == [("eligibility.free_care_max_fpl", CEILING_REASON)]
 
 
 def test_verify_sheet_weighs_a_web_limit_only_against_the_sheets_own_policies():
