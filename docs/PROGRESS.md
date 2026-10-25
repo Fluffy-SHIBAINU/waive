@@ -299,6 +299,18 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
+- 2026-10-25 05:55Z — **Publish step 1 ready.**
+  - `waive db copy-states` is merged (2c3ca87; branch db-copy-states).
+    - It copies only chosen states' atlas rows (hospitals' websites, sheets, document links, review items, missing documents) into another database. It refuses the nine scouted states.
+    - It keeps the live site's own review items and the admin's website decisions. It refuses to overwrite target-only sheets or items unless told to.
+    - `--dry-run` gives a per-CCN diff; `--rehearse` writes, then rolls back; a real run needs `--yes`.
+    - Three review rounds (an implementer and an independent reviewer, simulated live-site rows); 2,302 tests.
+  - The VM branch `vm-kindred-wall-7-20` (ada03b0) equals main. The image `waive:ada03b0` builds locally.
+  - Waiting on the user for step 2:
+    1. ship the image (`docker save | ssh … docker load`) and restart the app on it;
+    2. `copy-states --eve-states` dry run and rehearsal over the SSH tunnel;
+    3. then a final yes for the real copy and `recheck --withdraw` on the VM.
+  - The live site would gain about 516 Eve-state sheets.
 - 2026-10-25 04:58Z — **Finding added: Linton ND 351328** (free care 200 read from "Discounts apply through 200%", where the policy gives "a sliding scale of up to 100% of charges"; the 7.17 diagnosis reader and a second read). Recorded; `recheck --withdraw` held the sheet (no income rule left). The copy reviewer had flagged it as a misread that would go live. ND export and Mac report refreshed.
 - 2026-10-25 04:23Z — **User decisions.**
   - **Publishing:** "Yes, start step 1". The VM branch `vm-kindred-wall-7-20` (43b00e9) is main merged into `vm-kindred-wall`; all five of that branch's commits were already in main under other hashes, so its tree equals main. The image `waive:43b00e9` builds locally (500 MB, `src/` only, no `data/`). A state-scoped copy command (`waive db copy-states`) is being written. Nothing is deployed, pushed or copied until the user says yes again.
