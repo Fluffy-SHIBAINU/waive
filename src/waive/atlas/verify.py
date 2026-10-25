@@ -9,7 +9,7 @@ from functools import partial
 from typing import Any
 
 from waive.atlas.schema import DiscountTier, DocType, Layer, ProcedureSheet, SubmitMethod
-from waive.atlas.states import CODE_OF_NAME, STATE_CODE, STATE_NAME, code_tokens
+from waive.atlas.states import CODE_OF_NAME, STATE_CODE, STATE_NAME, US_STATES, code_tokens
 
 MIN_QUOTE_CHARS = 12
 
@@ -481,6 +481,267 @@ def tiers_split_by_service(quote: str) -> bool:
     return _SERVICE_COLUMNS.search(normalize(quote)) is not None
 
 
+# A discount table with a column for each size of bill (audit 2, 2026-10-24). Unlike the reasons
+# above, this one holds the sheet (HOLDING_REASONS): one percentage per band holds one column
+# only, and without the tiers the rest of the sheet publishes a worse answer.
+BALANCE_COLUMNS_REASON = (
+    "the table gives each income band a different discount for each size of bill"
+)
+# A dollar column head: "$ 1 - 1000", "$ 1001 - 3500", "$ 10,000+", "<$1,000", ">$100,000",
+# "over $500", "$5,000 and above".
+_DOLLAR_AMOUNT = r"\$ ?\d[\d,]*(?:\.\d\d)?"
+_DOLLAR_HEAD = (
+    rf"(?:(?:over|above|under|below|up to|less than|more than|greater than|[<>\u2264\u2265]=?) ?)?{_DOLLAR_AMOUNT}"
+    rf"(?: ?(?:-|to|through|thru) ?\$? ?\d[\d,]*(?:\.\d\d)?| ?\+| (?:and|or) "
+    r"(?:over|above|more|up|greater|higher))?"
+)
+_DOLLAR_HEADS = re.compile(_DOLLAR_HEAD)
+# Two or more heads side by side, with nothing but spaces between them, ending the text it is
+# searched in (the text right before a row label).
+_DOLLAR_HEADER = re.compile(rf"(?:{_DOLLAR_HEAD})(?: (?:{_DOLLAR_HEAD}))+(?= ?$)")
+_HEAD_NUMBER = re.compile(r"\d[\d,]*(?:\.\d\d)?")
+_HEAD_OPEN_LOW = re.compile(r"^(?:under|below|up to|less than|<=?|\u2264)")
+_HEAD_OPEN_HIGH = re.compile(
+    r"^(?:over|above|more than|greater than|>=?|\u2265)|\+$| (?:and|or) (?:over|above|more|up|greater|higher)$"
+)
+_HEAD_RANGE = re.compile(r" ?(?:-|to|through|thru) ?\$? ?\d")
+# A scale of bill sizes starts at or below $1,000, and its first range ends at or below $10,000:
+# annual incomes for a family size ("$0 - $31,300") and asset grids from $10,000 are no bills.
+_FIRST_HEAD_MAX = Decimal(1000)
+_FIRST_HEAD_TOP_MAX = Decimal(10000)
+# How far before a quote of the rows alone the document is read for their header.
+_HEADER_LOOK_BACK_CHARS = 300
+# The row labels a header may sit right above, each form matched on its own: a band ("201% -
+# 250%"), "N% or less/greater", "<N%" or "over N%". A bare percentage is never a row label.
+_ROW_LABEL_FORMS = (
+    re.compile(r"(?<![\d.])\d{1,3} ?%? ?(?:-|to|through|thru) ?\d{2,3} ?%"),
+    re.compile(
+        r"(?<![\d.$,])\d{1,3} ?% (?:or|and) (?:less|below|under|lower|greater|more|above|over|higher)\b"
+    ),
+    re.compile(
+        r"(?:[<>\u2264\u2265]=?|\bup to|\bover|\babove|\bbelow|\bunder|\bless than|\bgreater than) ?\d{1,3} ?%"
+    ),
+)
+# What may follow a band label before its cells: "101 - 150% of FPL 60% 65% ...".
+_ROW_LABEL_UNIT = re.compile(
+    r" (?:of (?:the )?)?(?:fpl|fpg|fpig|federal poverty (?:level|guidelines?)|poverty (?:level|guidelines?))\b"
+)
+# One cell of a row: a percentage right after the previous cell.
+_ROW_CELL = re.compile(r" ?(\d{1,3}(?:\.\d+)?) ?%")
+# A percentage that starts the next row's label instead: "301% - 350%", "200% or less".
+_CELL_STARTS_A_LABEL = re.compile(
+    r" ?(?:-|to\b|through\b|thru\b) ?\d"
+    r"| (?:or|and) (?:less|greater|more|above|below|under|over|higher|lower)\b"
+)
+# A run of percentages, one after another.
+_PERCENT_RUN = re.compile(r"(?<![\d.$,])\d{1,3}(?:\.\d+)? ?%(?: \d{1,3}(?:\.\d+)? ?%)*")
+
+
+def _head_bounds(head: str) -> tuple[str, Decimal | None, Decimal | None] | None:
+    """A head as (kind, low, high): ("low", None, b) for "<$b", ("high", a, None) for "$a+",
+    ("range", a, b) for "$a - $b", or None for a bare amount, which is never a head."""
+    numbers = [Decimal(n.replace(",", "")) for n in _HEAD_NUMBER.findall(head)]
+    if _HEAD_OPEN_LOW.search(head):
+        return ("low", None, numbers[0])
+    if _HEAD_OPEN_HIGH.search(head):
+        return ("high", numbers[0], None)
+    if len(numbers) == 2 and _HEAD_RANGE.search(head):
+        return ("range", numbers[0], numbers[1])
+    return None
+
+
+def heads_tile(header: str) -> bool:
+    """Whether the heads of a header row tile a scale of bill sizes: each a range (low < high)
+    or an open bound (open-low first only, open-high last only), each starting at or above where
+    the one before ends, the first starting at or below $1,000 and, when a range, ending at or
+    below $10,000."""
+    heads = [_head_bounds(head.strip()) for head in _DOLLAR_HEADS.findall(header)]
+    if len(heads) < 2 or any(head is None for head in heads):
+        return False
+    for i, (kind, low, high) in enumerate(heads):
+        if kind == "low" and i != 0:
+            return False
+        if kind == "high" and i != len(heads) - 1:
+            return False
+        if kind == "range" and not low < high:
+            return False
+    for (_, _, high), (_, low, _) in zip(heads, heads[1:], strict=False):
+        if low < high:
+            return False
+    kind, low, high = heads[0]
+    if kind == "range" and high > _FIRST_HEAD_TOP_MAX:
+        return False
+    return (high if kind == "low" else low) <= _FIRST_HEAD_MAX
+
+
+def _dollar_header(before: str) -> int:
+    """How many dollar heads end `before` as one tiling header row (0 when none do)."""
+    header = _DOLLAR_HEADER.search(before.rstrip())
+    if header is None or not heads_tile(header.group(0)):
+        return 0
+    return len(_DOLLAR_HEADS.findall(header.group(0)))
+
+
+def _row_labels(text: str) -> list[re.Match[str]]:
+    """Every row label in the text, all forms, in order of position."""
+    return sorted(
+        (m for form in _ROW_LABEL_FORMS for m in form.finditer(text)), key=lambda m: m.start()
+    )
+
+
+def _label_has_cells(text: str, label: re.Match[str]) -> bool:
+    """Whether a percentage cell follows the label (past an optional "of FPL"): the label starts
+    a row with cells."""
+    at = label.end()
+    if unit := _ROW_LABEL_UNIT.match(text, at):
+        at = unit.end()
+    cell = _ROW_CELL.match(text, at)
+    return bool(cell) and not _CELL_STARTS_A_LABEL.match(text, cell.end())
+
+
+def _row_of_its_own(text: str, label: re.Match[str]) -> bool:
+    """Whether percentages follow the label before the next row label (any form). A band row of
+    a horizontal table, or of a vertical one extracted column by column, has none."""
+    following = next((m for m in _row_labels(text) if m.start() >= label.end()), None)
+    end = following.start() if following else len(text)
+    return _PERCENT_RUN.search(text[label.end() : end]) is not None
+
+
+def _tier_band_label(text: str, tier: DiscountTier) -> re.Match[str] | None:
+    """The tier's own row: the first label of its band in a normalized table ("201% - 250%" for
+    200-250, else "200% - 250%"), or None."""
+    low, high = int(tier.min_fpl_exclusive), int(tier.max_fpl_inclusive)
+    for start in (low + 1, low):
+        label = re.search(_ROW_LABEL.format(low=start, high=high), text)
+        if label is not None:
+            return label
+    return None
+
+
+def _tier_band_labels(text: str, tier: DiscountTier) -> list[re.Match[str]]:
+    """Every row labelled with the tier's band, written from either end ("201% - 250%" or "200%
+    - 250%" for 200-250), in order of position."""
+    low, high = int(tier.min_fpl_exclusive), int(tier.max_fpl_inclusive)
+    labels = (
+        label
+        for start in (low + 1, low)
+        for label in re.finditer(_ROW_LABEL.format(low=start, high=high), text)
+    )
+    return sorted(labels, key=lambda label: label.start())
+
+
+# The one word a later table may write between a row's label and its first cell.
+_LATER_ROW_WORD = re.compile(r" discount(?:ed)?\b")
+
+
+def _cells_after(text: str, label: re.Match[str], *, discount_word: bool = False) -> list[Decimal]:
+    """The percentages that follow a row label (past an optional "of FPL", and with
+    `discount_word` an optional "discount"), one after another, up to the next row's label."""
+    at = label.end()
+    if unit := _ROW_LABEL_UNIT.match(text, at):
+        at = unit.end()
+    if discount_word and (word := _LATER_ROW_WORD.match(text, at)):
+        at = word.end()
+    cells: list[Decimal] = []
+    while (cell := _ROW_CELL.match(text, at)) and not _CELL_STARTS_A_LABEL.match(text, cell.end()):
+        cells.append(Decimal(cell.group(1)))
+        at = cell.end()
+    return cells
+
+
+def row_cells(text: str, tier: DiscountTier) -> list[Decimal] | None:
+    """The percentages that follow the tier's own band label, one after another, up to the next
+    row's label ("351% - 400% 57% 57% 65% 100%" gives 57, 57, 65, 100), or None when no row
+    carries the tier's band as its label. Unlike _row_percents, it never reads on into the next
+    row."""
+    label = _tier_band_label(text, tier)
+    return _cells_after(text, label) if label is not None else None
+
+
+def _held_by_a_later_table(text: str, tier: DiscountTier) -> bool:
+    """Whether the tier's band also labels a row after the tier's own one, in another table,
+    whose first cell is the stored percentage: "201% - 250% 80%", "200% - 250% 80%", "201% -
+    250% 80% 20%" with the patient's share beside it, or "201% - 250% discount 80%". A row that
+    repeats the tier's own row is the same table printed again, not another one."""
+    own = _tier_band_label(text, tier)
+    if own is None:
+        return False
+    own_cells = _cells_after(text, own)
+    percent = Decimal(tier.discount_percent)
+    for label in _tier_band_labels(text, tier):
+        if label.start() <= own.start():
+            continue
+        cells = _cells_after(text, label, discount_word=True)
+        if cells and cells[0] == percent and cells != own_cells:
+            return True
+    return False
+
+
+def _later_table_holds_every_tier(text: str, tiers: list[DiscountTier]) -> bool:
+    """Whether a table after the one by bill size holds every stored tier
+    (_held_by_a_later_table): the uninsured patients' scale after the insured patients' table
+    by balance."""
+    return all(_held_by_a_later_table(text, tier) for tier in tiers)
+
+
+def dollar_columns(text: str, document_text: str | None = None) -> int:
+    """How many bill-size columns head the normalized quoted table: a tiling header row of
+    dollar heads ending right before a row label that has percentages of its own, read only up
+    to the first label whose row has cells (past it, a run of dollar amounts is a row's own
+    cells: incomes, fees); or, when the quote starts with such a row label, the same header in
+    the 300 document characters right before the quote."""
+    for label in _row_labels(text):
+        if (heads := _dollar_header(text[: label.start()])) >= 2:
+            return heads if _row_of_its_own(text, label) else 0
+        if _label_has_cells(text, label):
+            break
+    if document_text is not None:
+        source = normalize(document_text)
+        at = source.find(text[:80])
+        if at > 0 and any(form.match(text) for form in _ROW_LABEL_FORMS):
+            heads = _dollar_header(source[max(0, at - _HEADER_LOOK_BACK_CHARS) : at])
+            if heads >= 2:
+                first = max(
+                    (m for m in _row_labels(text) if m.start() == 0),
+                    key=lambda m: m.end(),
+                    default=None,
+                )
+                if first is None or not _row_of_its_own(text, first):
+                    return 0
+            return heads
+    return 0
+
+
+def tiers_split_by_balance(
+    quote: str, tiers: list[DiscountTier], document_text: str | None = None
+) -> bool:
+    """Whether the quoted table gives each income band one discount per bill-size column: a
+    header row of two or more dollar heads that tile a scale of bills sits right above the
+    table's first row (dollar_columns), a stored tier's own row holds exactly one percentage
+    per head, not all the same, and every stored tier with a row of its own has its percentage
+    among that row's cells. One percentage per band then holds one column only, and the
+    reader's bill decides which: Columbus Community Hospital (521338) published 70/60/57/57,
+    the "$ 1 - 1000" column, from a table whose "$ 10,000+" column gives 100% in every band
+    from 201% to 400%.
+
+    A row whose percentages are all the same ("200% or Less 100% 100% 100% 100%") does not
+    depend on the bill. Income amounts by family size are not a header: they sit inside or after
+    the rows, end above $10,000, or sit over a row of band labels with no cells. A stored tier
+    that is no cell of its row comes from another table in the quote, as an uninsured column
+    after an insured table by balance does; so do tiers that a later table holds every one of,
+    even when the insured cells share their values (_later_table_holds_every_tier)."""
+    text = normalize(quote)
+    heads = dollar_columns(text, document_text)
+    if heads < 2:
+        return False
+    rows = [(tier, row_cells(text, tier)) for tier in tiers]
+    if any(cells and Decimal(tier.discount_percent) not in cells for tier, cells in rows):
+        return False
+    if _later_table_holds_every_tier(text, tiers):
+        return False
+    return any(cells and len(cells) == heads and len(set(cells)) >= 2 for _, cells in rows)
+
+
 CEILING_REASON = "quote states an eligibility ceiling for any assistance, not a free-care band"
 # "you may qualify for full or partial financial assistance if your household income is at or
 # below 400%" (Arnot Ogden, 330090, task 7.9) bounds every kind of help; it is free care only
@@ -584,6 +845,239 @@ def quote_supports_asset_test(quote: str, value: bool) -> bool:
         # unless the quote exempts some assets, which means the rest are looked at.
         return _ASSET_TESTED.search(text) is not None and (not negated or partial)
     return negated and not partial
+
+
+# Publication audit 2 (task 7.20): asset_test quoted from the wrong place. ThedaCare New London
+# (521326) published false from the NHSC clinics' sliding-fee waiver ("Asset testing is not
+# required for financial assistance for NHSC facilities"), which covers the listed clinics, not the
+# hospital. Providence Holy Family (500077) published true from a general sentence while the same
+# paragraph says "assets will not be considered for households under 300% of the federal poverty
+# level". asset_test is not an income rule: either reason drops the field and never holds the sheet.
+ASSET_CLINIC_WAIVER_REASON = (
+    "quote is the asset waiver of the NHSC clinics' sliding fee, not the hospital's policy"
+)
+ASSET_INCOME_BAND_REASON = (
+    "the policy leaves assets out for some incomes; a yes-or-no asset test misstates it"
+)
+# The sentences of a normalised quote or document: after . ; ? or !, at a bullet, at a spaced *.
+_ASSET_SENTENCES = re.compile(r"(?<=[.;?!])\s+|[\u2022\u25aa]|\s\*\s")
+# The federal clinic programs whose sliding fee bars an asset test: the National Health Service
+# Corps ("National Health Services Corps (NHSC)" in Southern Illinois Healthcare's form) and
+# Michigan's State Loan Repayment Program, which copies it.
+_NHSC_PROGRAM = (
+    r"(?:nhsc|national health services? corps?(?:\s*\(nhsc\))?|mslrp"
+    r"|(?:michigan\s+)?state loan repayment program(?:\s*\(mslrp\))?)"
+)
+# The program as the waiver's object: "for NHSC facilities.", "at MSLRP clinic sites.", "for
+# National Health Services Corps (NHSC) Location at SIH Primary Care ...". It must end the clause
+# (or lead into " at <sites>"), so "for NHSC facilities and the hospital" does not count.
+_NHSC_PROGRAM_OBJECT = re.compile(
+    rf"\b(?:for|at)\s+(?:the\s+)?{_NHSC_PROGRAM}\s+(?:certified\s+|approved\s+|participating\s+)?"
+    r"(?:clinic\s+)?(?:facilit(?:y|ies)|sites?|locations?|clinics?|program)\b"
+    r"(?=\s*(?:[.;,:)\"\]]|$)|\s+at\b)"
+)
+_NAMES_A_HOSPITAL = re.compile(r"\bhospitals?\b|\bmedical cent(?:er|re)s?\b")
+# Between the negation and the program: a clause break, or a word that joins the program's sites
+# to others ("any patient including those seen at NHSC sites", "at all of our locations and at
+# NHSC sites", "at the main campus or for NHSC sites").
+_WAIVER_STRETCH_BREAK = re.compile(r"[,;:]|\b(?:and|or|nor|including|plus|as well as)\b")
+# What the other sentences of a waiver quote must not name: a quote that also states the
+# hospital's own rule ("Eligibility is determined by household income and family size only", "We
+# do not ask about savings") is not the waiver alone.
+_ASSET_OR_ELIGIBILITY_WORDS = re.compile(
+    r"\bassets?\b|\bresources\b|\bsavings\b|\bnet worth\b|\bmeans[- ]test|\bincome\b|\beligib"
+)
+
+
+def _nhsc_waiver_sentence(sentence: str) -> bool:
+    """Whether a normalised sentence leaves assets out for the NHSC (or MSLRP) program's sites
+    alone: the program follows the negation within the clause, with no , ; : and/or/nor/including/
+    plus/as well as between them. "Assets are not considered ..., in keeping with the sliding fee
+    requirements for NHSC sites" is the hospital's own rule."""
+    negation = _ASSET_NEGATED.search(sentence)
+    if negation is None:
+        return False
+    program = _NHSC_PROGRAM_OBJECT.search(sentence, negation.start())
+    return program is not None and not _WAIVER_STRETCH_BREAK.search(
+        sentence[negation.end() : program.start()]
+    )
+
+
+def asset_waiver_for_clinics_only(quote: str, value: bool) -> bool:
+    """asset_test=False quoted from an NHSC (or MSLRP) clinic's asset waiver: of the quote's
+    sentences (every " || " span, split into sentences), one is the waiver, none of the others
+    names assets, income or eligibility, and none names a hospital or medical center ("Grand
+    County Hospital is a National Health Service Corps site."). The quote is read alone, never
+    widened into the document, so a quote cut before "for NHSC facilities" stays."""
+    if value:
+        return False
+    sentences = [
+        sentence
+        for span in quote.split(SPAN_SEPARATOR)
+        for sentence in _ASSET_SENTENCES.split(normalize(span))
+        if sentence.strip()
+    ]
+    if any(_NAMES_A_HOSPITAL.search(sentence) for sentence in sentences):
+        return False
+    waivers = [sentence for sentence in sentences if _nhsc_waiver_sentence(sentence)]
+    others = [sentence for sentence in sentences if sentence not in waivers]
+    return bool(waivers) and not any(_ASSET_OR_ELIGIBILITY_WORDS.search(other) for other in others)
+
+
+# An income band exemption, a closed sentence template:
+#   [lead-in] <assets left out> [filler] for|to|on|if|when|where <band> [tail]
+_BAND_FPL_PERCENT = r"(?:\d{2,3}(?:\.\d+)?\s?%|\d{2,3} percent)"
+# A bare asset subject: never a category ("retirement assets", "liquid assets"), never "the
+# first $10,000 of assets".
+_BARE_ASSETS = (
+    r"(?<!retirement )(?<!liquid )(?<!business )(?<!exempt )(?<!excluded )(?<!protected )"
+    r"(?<!certain )(?<!other )(?<!of )"
+    r"(?:an? asset test(?:ing)?|asset test(?:ing)?|(?:monetary\s+)?assets)"
+)
+# Assets left out. "Proof of assets" counts only in IRMC's "does not apply": "proof of assets is
+# not required" waives a document, not the test.
+_ASSETS_LEFT_OUT = (
+    r"(?<![a-z])proof of assets\s+(?:does|do)\s+not\s+apply\b|"
+    rf"(?<![a-z]){_BARE_ASSETS}\s+(?:(?:will|shall|does|do|is|are)\s+)?not\s+(?:be\s+)?"
+    r"(?:considered|counted|used|required|applicable|apply|applied|reviewed|evaluated"
+    r"|taken into account)\b"
+    r"|\bnot\s+(?:perform|conduct|require|use|consider)\s+(?:an?\s+)?(?:asset test(?:ing)?|assets)\b"
+    r"|\bno asset test(?:ing)?\b"
+)
+_EXEMPTION_FILLER = (
+    r"(?:\s+(?:in|when) determining (?:assistance|eligibility)|\s+to determine eligibility)?"
+)
+_BAND_PERSON = (
+    r"(?:households?|famil(?:y|ies)|patients?|applicants?|individuals?|persons?|guarantors?"
+    r"|an?\s+(?:patient|applicant|individual|household))\b"
+)
+# Below-type comparators only: an exemption above a band (New York's Catholic Health, "greater
+# than 150%") may sit wholly above the help a sheet gives.
+_BAND_BELOW = (
+    r"(?:under|below|less than|at or below|at, or below,|up to|not exceeding"
+    r"|no (?:more|greater) than|equal to or less than|less than or equal to)"
+)
+# The band: a person word, at most 60 characters with no asset or resource word and no comma, a
+# comparator and a poverty-level percentage. "family assets in excess of 600% of the FPL" is an
+# asset limit, not a band.
+_INCOME_BAND = (
+    rf"{_BAND_PERSON}(?:(?!asset|resource)[^.;,]|,\s*or\b|, or below,){{0,60}}?"
+    rf"\b{_BAND_BELOW}\s+(?:the\s+)?{_BAND_FPL_PERCENT}(?:\s+of)?(?:\s+the)?"
+    r"(?:\s+(?:current|most current))?\s*(?:fpl|fpg|federal poverty|poverty)"
+)
+_BAND_EXEMPTION = re.compile(
+    rf"(?:{_ASSETS_LEFT_OUT}){_EXEMPTION_FILLER}\s+(?:for|to|on|if|when|where)\s+(?:{_INCOME_BAND})"
+)
+# After the band: nothing that narrows it ("who are Medicare beneficiaries", "for services at
+# Memorial Family Clinic", "and no other insurance"), except Providence's "except for ... patients".
+_BAND_TAIL_OK = re.compile(
+    r"^\s*(?:(?:levels?|guidelines?|standards?|limits?|income guidelines?)\b)?[\s._)*;]*"
+    r"(?:,?\s*except for (?:[a-z]+ ){0,3}patients\b.*"
+    r"|when determining eligibility(?: for [a-z ]{0,40})?[\s._)*]*)?$"
+)
+# Before the exemption, from the last list mark or the sentence start: no scope. Only "o", "4",
+# "4.", "a." and bullets are list marks; a dash or a bracket labels a row ("Professional fees -
+# assets ...", "Medicaid pending accounts - ").
+_BAND_LIST_MARK = re.compile(r"(?<!\S)(?:o|\d+\.?|[a-z]\.)(?=\s)|[\u2022\u25aa]")
+_BAND_LEAD_OK = re.compile(
+    r"^[\s(_*]*(?:(?:also|however|additionally|note|further(?:more)?),?:?\s*|[a-z]+ will\s+)?"
+    r"[\s(_*]*$"
+)
+_BAND_LEAD_SCOPE = re.compile(
+    r"\b(?:campus|clinics?|centers?|locations?|sites?|facilit(?:y|ies)|departments?|programs?"
+    r"|services)\b"
+)
+# Another path or program, not the FAP's band.
+_BAND_OTHER_PATH = re.compile(r"presum|catastroph|self-pay|prompt[- ]pay|uninsured discount")
+_BAND_MEDICAID = re.compile(r"medicaid|medical assistance|\bchip\b")
+# A clinic program or a list of sites, in the sentence or the one on either side (Bellin's NHSC
+# service areas, AdventHealth's "rural facilities and clinics", Aspirus's "at these facilities").
+_CLINIC_SCOPE = re.compile(
+    r"\bnhsc\b|\bnational health services? corps?\b|\bmslrp\b|\bstate loan repayment program\b"
+    r"|\brural health clinics?\b|\brural (?:facilities|clinics)\b"
+    r"|\bfederally qualified\b|\bfqhc\b|\bservice areas? that participate\b"
+    r"|\bat (?:these|the following|those) (?:facilities|locations|sites|clinics)\b"
+)
+# A scope heading in the sentence before the band ("Exhibit C: Providence Centralia Hospital.",
+# "The following applies to the Community Health Center only: 1."), or a sentence before the band
+# that ends in ":", a heading a bullet split off ("Medicaid Pending Accounts: \u2022 Assets ...").
+_SCOPE_HEADING = re.compile(
+    r"\b(?:exhibit|addendum|appendix|attachment)\b|\bappl(?:y|ies) (?:only )?to\b"
+)
+
+
+def _names_another_state(text: str, state: str) -> bool:
+    """Whether `text` names a US state other than `state` (a system policy's addendum for another
+    state's facilities). Virginia inside West Virginia, and Washington in "Washington, D.C.", are
+    not other states."""
+    own = US_STATES.get((state or "").upper())
+    for name in US_STATES.values():
+        if name != own and re.search(rf"\b{name}\b", text):
+            if name == "virginia" and own == "west virginia":
+                continue
+            if name == "washington" and re.search(r"washington,? d\.?c|district of columbia", text):
+                continue
+            return True
+    return False
+
+
+def band_exemptions(text: str, state: str | None = None) -> list[str]:
+    """The normalised sentences of `text` that leave assets out for every reader under an income
+    level, in the closed template above, outside any clinic, scope-heading or other-state scope:
+    "also, assets will not be considered for households under 300% of the federal poverty level,
+    except for medicare patients ..." (Providence WA)."""
+    sentences = _ASSET_SENTENCES.split(normalize(text))
+    found = []
+    for index, sentence in enumerate(sentences):
+        match = _BAND_EXEMPTION.search(sentence)
+        if not match or not _BAND_TAIL_OK.match(sentence[match.end() :]):
+            continue
+        full = sentence[: match.start()]
+        marks = list(_BAND_LIST_MARK.finditer(full))
+        lead = full[marks[-1].end() :] if marks else full
+        if not _BAND_LEAD_OK.match(lead) or _BAND_LEAD_SCOPE.search(full):
+            continue
+        # A heading introducing a list: "Physician Practice Sliding Fee Program: o Assets ...".
+        if marks and full[: marks[-1].start()].rstrip().endswith(":"):
+            continue
+        if _BAND_OTHER_PATH.search(sentence) or _BAND_MEDICAID.search(full + match.group(0)):
+            continue
+        beside = " ".join(sentences[max(0, index - 1) : index + 2])
+        if _CLINIC_SCOPE.search(beside) or (
+            state is not None and _names_another_state(beside, state)
+        ):
+            continue
+        if index and (
+            _SCOPE_HEADING.search(sentences[index - 1])
+            or sentences[index - 1].rstrip().endswith(":")
+        ):
+            continue
+        found.append(sentence)
+    return found
+
+
+def assets_left_out_for_an_income_band(
+    quote: str, value: bool, document_text: str, state: str | None = None
+) -> bool:
+    """asset_test=True while its cited document says assets are not looked at for anyone under an
+    income level. The document is read, never the quote alone: a quote that starts at the band
+    has no sentence before it, so a heading that scopes the band would go unseen (final review of
+    7.20, I1). The quote is part of the document, so a band it carries is read there."""
+    return value and bool(band_exemptions(document_text, state))
+
+
+def asset_test_problem(
+    quote: str, value: bool, document_text: str, state: str | None = None
+) -> str | None:
+    """Why an asset_test value its quote supports still misstates the hospital's policy, or None:
+    false read from the NHSC clinics' waiver, or true against the cited policy's own income-band
+    exemption. It only ever drops the field; it never writes the other value (Providence's
+    Medicare-only test, and an asset test above the band, do not fit one boolean)."""
+    if asset_waiver_for_clinics_only(quote, value):
+        return ASSET_CLINIC_WAIVER_REASON
+    if assets_left_out_for_an_income_band(quote, value, document_text, state):
+        return ASSET_INCOME_BAND_REASON
+    return None
 
 
 INSURED_REASON = "quote does not say whether insured patients are covered"
@@ -730,11 +1224,120 @@ def _names_insurance_only_as_absent(text: str) -> bool:
     return _INSURED_WORDS.search(rest) is None and _OTHER_PAYER.search(rest) is None
 
 
+# The amounts-generally-billed cap in other words, which _AGB_CLAUSE and _PRICE_CAP_CLAUSE do not
+# read (Owensboro Health Muhlenberg, 180004: "not be personally responsible for paying more than
+# the amount we generally bill patients having insurance coverage"). Who the amount is billed to,
+# when that group is insured patients: "insured patients", "patients having (commercial)
+# insurance (coverage)", "individuals who have insurance", "those covered under an insurance plan".
+_INSURED_GROUP = (
+    r"(?:(?:commercially |privately )?insured (?:patients?|individuals?|persons?|people|members)"
+    r"|(?:(?:those|all|other) )?(?:patients?|individuals?|persons?|people|those)"
+    r" (?:who have|who are covered by|having|with|that have|covered (?:by|under))"
+    r" (?:an? |any )?(?:health |commercial |private |medical )?(?:insurance|insurers?)"
+    r"(?: (?:coverage|plans?))?)"
+)
+# "amount(s)"/"average" and at most three words, or "those"/"that" right before "generally", then
+# "generally bill(s|ed)" or "generally charge(s|d)", an optional "by the hospital", "to", and the
+# insured group. The span ends with the group, so a later mention of insured patients stays.
+_AGB_BENCHMARK = re.compile(
+    r"(?:\b(?:amounts?|average)\b(?: [\w'&-]+){0,3}?|\b(?:those|that)) generally "
+    r"(?:bill|bills|billed|charge|charges|charged)\b"
+    r"(?: by (?:the |a |each |our )?[\w'&-]+(?: [\w'&-]+)?)??"
+    r" (?:to )?" + _INSURED_GROUP + r"\b"
+)
+# The words that make the benchmark a price comparison: "not more than", "charge more for ...
+# than", "cannot exceed", "limited to", "equal to", "discounted to". "More", "greater" and
+# "higher" count only with their "than", "limit" only as "limited to" or "limit of", and "less",
+# "equal" and "equivalent" only as "less than", "equal to" and "equivalent to", so "limited
+# income", "for more information", "200% or less" and "equal opportunity" are no comparison.
+_COMPARISON = re.compile(
+    r"\b(?:(?:more|greater|higher)\b[^.;]{0,80}?\bthan|limited to|limit of|less than|exceed\w*"
+    r"|equal to|equivalent to|discounted to|reduced to)\b"
+)
+# A clause boundary inside the quote: "." or ";" before more text, the " || " join, a list glyph,
+# a list mark ("(a) ", "1) ", "(1) ", "* ", "+ "), a colon or " - " before more text, and
+# ", and|but|while|however|although|so". Another clause may name insured patients in words
+# _INSURED_WORDS does not list (health plan, insurer). The glyphs are escaped so none can vanish:
+# the bullets, the middle dot, the Symbol font's Private Use Area bullets (U+F0B7, U+F0A7,
+# U+F0FC, U+F0D8, U+F076), the check mark, the white circle, the pointer, the diamond and the
+# bullet operator.
+_CAP_CLAUSE_BOUNDARY = re.compile(
+    r"[.;](?=\s+\S)|\s\|\|\s"
+    r"|[\u2022\u25cf\u25aa\u25e6\u25a0\u27a2\u00b7\uf0b7\uf0a7\uf0fc\uf0d8\uf076\u2713\u25cb"
+    r"\u25ba\u2756\u2219]"
+    r"|(?:^|\s)(?:\(?[a-z0-9]\)|[*+])\s|:\s+\S|\s-\s"
+    r"|,\s*(?:and|but|while|however|although|so)\b"
+)
+# Spellings of words _INSURED_WORDS counts that it misses: "out of pocket" with spaces or U+2010,
+# "co pay(s|ments)" with a space or U+2010, and "coinsurance" hyphenated with U+2010.
+_INSURED_WORD_VARIANTS = re.compile(
+    r"\bout[\s\-\u2010]+of[\s\-\u2010]+pocket\b|\bco[\s\u2010]pay\w*|\bco\u2010insurance\b"
+)
+# A PDF line-end hyphen with a space on one or both sides, between letters: "co- payments",
+# "co -pays", "deduct- ibles", "insur- ance", "in- sured", "coin- surance".
+_HYPHEN_SPLIT = re.compile(r"(?<=[a-z])(?:\s+[\-\u2010]\s*|[\-\u2010]\s+)(?=[a-z])")
+# Insured patients named as helped in coverage words: "with or without a health plan / (health)
+# coverage", "regardless of (their) coverage (status)", "whether or not they have (health)
+# coverage / are covered by a health plan", "including those with a health plan / coverage".
+_COVERAGE_HELPED = re.compile(
+    r"\bwith or without (?:a health plan|(?:health )?coverage)\b"
+    r"|\bregardless of (?:(?:their|your|the patient's) )?(?:insurance|coverage)(?: status)?\b"
+    r"|\bwhether or not (?:they|you|the patient) (?:(?:has|have) (?:health )?(?:insurance|coverage)"
+    r"|(?:is|are) covered by (?:a health plan|insurance))\b"
+    r"|\bincluding (?:those|patients) with (?:a health plan|(?:commercial )?coverage|insurance)\b"
+)
+
+
+def _comparison_spans(text: str) -> list[re.Match[str]]:
+    """The benchmark spans that a comparison word, between the start of the quote and the span's
+    "generally", makes a price comparison."""
+    spans = []
+    for match in _AGB_BENCHMARK.finditer(text):
+        generally = match.start() + match.group(0).find(" generally")
+        if _COMPARISON.search(text, 0, generally):
+            spans.append(match)
+    return spans
+
+
+def _insured_only_in_agb_cap_clause(text: str) -> bool:
+    """Whether a normalised, one-clause quote names insured patients only as the comparison
+    group of an amounts-generally-billed cap, which prices care for whoever qualifies and says
+    nothing about whether insured patients may apply."""
+    if _CAP_CLAUSE_BOUNDARY.search(text):
+        return False
+    spans = _comparison_spans(text)
+    if not spans:
+        return False
+    rest = text
+    for match in reversed(spans):
+        rest = rest[: match.start()] + " " + rest[match.end() :]
+    # What is left names insured patients, as written or once PDF hyphen splits are undone.
+    joined = _HYPHEN_SPLIT.sub("", rest)
+    return not any(
+        pattern.search(part)
+        for pattern in (_INSURED_WORDS, _INSURED_WORD_VARIANTS, _COVERAGE_HELPED)
+        for part in (rest, joined)
+    )
+
+
+def agb_cap_clause_problem(quote: str, value: bool) -> str | None:
+    """PRICE_CAP_REASON when a true insured_patients_covered stands only on the comparison group
+    of a one-clause AGB cap in other words ("the amount we generally bill patients having
+    insurance coverage"), or None. A false value is the false branch's call. A raw newline or tab
+    marks a list, which normalize() flattens, so the rule steps aside."""
+    if not value or "\n" in quote or "\t" in quote:
+        return None
+    text = normalize(quote)
+    if _INSURED_WORDS.search(text) is None:
+        return None
+    return PRICE_CAP_REASON if _insured_only_in_agb_cap_clause(text) else None
+
+
 def insured_field_problem(quote: str, value: bool) -> str | None:
     """Why an insured_patients_covered value does not stand on its quote, or None. Either value
     fails on the AGB cap, another price cap or a bare heading. True needs a quote that speaks of
-    insured patients and is not only about payment terms or the lack of insurance; false needs a
-    quote that leaves insured patients out of financial assistance."""
+    insured patients and is not only about payment terms, the lack of insurance or the AGB cap in
+    other words; false needs a quote that leaves insured patients out of financial assistance."""
     text = normalize(quote)
     if quotes_only_the_agb_cap(quote):
         return AGB_CAP_REASON
@@ -749,7 +1352,7 @@ def insured_field_problem(quote: str, value: bool) -> str | None:
             return PAYMENT_PLAN_REASON
         if _names_insurance_only_as_absent(text):
             return ABSENT_REASON
-        return None
+        return agb_cap_clause_problem(quote, value)
     return None if _quote_excludes_insured(text) else INSURED_LEFT_OUT_REASON
 
 
@@ -1409,13 +2012,30 @@ def ceiling_assistance_problem(quote: str) -> str | None:
     return None
 
 
+# policy_contradicts_web_limit: a web page's free-care limit that the hospital's policy contradicts.
+WEB_LIMIT_CONTRADICTED_REASON = (
+    "the free-care limit is quoted from a web page; the hospital's policy states another"
+)
+
+
 # A rejection for one of these reasons holds the sheet rather than only dropping the field: the
 # rest of the sheet would then publish a worse answer. A patient-share table hides the co-pay
 # band; without Russell's misread ceiling its table starts at 70% with nothing below; without
 # Trinity Bettendorf's Illinois free-care band its table starts at 200% with nothing below. A
 # ceiling an owner's ruling made is the owner's: the pipeline keeps it and records the conflict
-# (pipeline.OWNER_RULING_CONFLICT), as it does with Russell's own "discount 70" ruling.
-HOLDING_REASONS = (PATIENT_SHARE_REASON, CEILING_FREE_BAND_REASON, OTHER_STATE_FACILITY_REASON)
+# (pipeline.OWNER_RULING_CONFLICT), as it does with Russell's own "discount 70" ruling. A web
+# page's free-care limit that the policy contradicts is two of the hospital's own documents
+# disagreeing, an admin's call with both in view, as publish.document_conflicts treats it. A
+# table with a column for each size of bill hides each household's discount: without its tiers
+# Columbus Community Hospital (521338) publishes free care to 200% alone, and a family of 4 at
+# $90,000 reads "not eligible" where the table gives it 60-100%.
+HOLDING_REASONS = (
+    PATIENT_SHARE_REASON,
+    CEILING_FREE_BAND_REASON,
+    OTHER_STATE_FACILITY_REASON,
+    WEB_LIMIT_CONTRADICTED_REASON,
+    BALANCE_COLUMNS_REASON,
+)
 
 
 FREE_LIMIT_UNTIED_REASON = "quote does not state the free-care limit as an income limit"
@@ -1768,6 +2388,79 @@ def assistance_limits_stated(document_text: str) -> set[Decimal]:
     return found
 
 
+# The 2026-10-24 publication audit (task 7.20): Owensboro Health Muhlenberg (180004, and its
+# sisters 180038 and 180070) published free care to 300% from the system's FAQ page, an Eve import,
+# while policy 100-317, effective 1/6/26 and cited by the same sheets, says "at or below 400% of the
+# Federal Poverty Guidelines are eligible for 100% assistance". free_care_limits_stated knows "100%
+# financial assistance" but not a bare "100% assistance", so the policy named no limit. The wider
+# reading stays with this rule: in the shared one, publish.document_conflicts would hold The Outer
+# Banks Hospital (341324), whose 300 is quoted from ECU Health's policy while only its older page
+# gives "100% assistance" below 200%. Never hedged ("up to 100% assistance"; "may ... up to 100%",
+# decision B), never cost sharing ("100% assistance with co-pays").
+_HUNDRED_PERCENT_ASSISTANCE = re.compile(
+    r"(?<!up to )(?<!up to a )\b100 ?(?:%|percent) assistance\b"
+)
+# _SENTENCES, but a sentence also ends after a period that closes a bracket: Cape Fear Valley's
+# "... 200% of the Federal Poverty Guidelines. (Qualifying applicants will receive 100% assistance
+# with their hospital obligation.) Discount means ... between 201% and 400% ..." is three
+# sentences, and the "100% assistance" one names no poverty level (340028, 340071, 340188, 341315).
+_SENTENCES_PAST_BRACKETS = re.compile(r"(?<=[.;])\)?\s+|\n{2,}|\u2022|\u25aa")
+
+
+def policy_free_care_limits(document_text: str) -> set[Decimal]:
+    """The free-care limits a policy states, as policy_contradicts_web_limit reads them:
+    free_care_limits_stated, plus the poverty-level percentages of each sentence that gives "100%
+    assistance" (not hedged, not about co-pays, co-insurance or deductibles), sentences ending also
+    after ".)"."""
+    found = set(free_care_limits_stated(document_text))
+    for sentence in _SENTENCES_PAST_BRACKETS.split(normalize(document_text)):
+        if (
+            _FPL_WORDS.search(sentence) is None
+            or _HUNDRED_PERCENT_ASSISTANCE.search(sentence) is None
+        ):
+            continue
+        if _HEDGED_UP_TO_FULL.search(sentence) or _COST_SHARING.search(sentence):
+            continue
+        found.update(number for number, _ in _tied_percents(_poverty_text(sentence)))
+    return found
+
+
+def _document_class(source_id: str) -> str:
+    """The class a source id names (`<class>-<sha16>`: scout.source_id_for, or Eve's ids through
+    eve_import): "web" for a page of the hospital's site, which only Eve's imports have, "fap" for
+    its policy, "application", "summary" or "billing". Read from the id itself:
+    refresh.doc_class_of counts a "web" page as "fap"."""
+    return source_id.split("-", 1)[0]
+
+
+def policy_contradicts_web_limit(
+    value: Decimal, source_id: str, documents: Mapping[str, str]
+) -> bool:
+    """Whether a free-care limit quoted from a page of the hospital's site (`source_id` of class
+    "web") is contradicted by the policies (class "fap") among `documents`, the sheet's own: some
+    policy states free-care limits (policy_free_care_limits), no policy that states one names
+    `value`, and the page itself names one of the policies' limits (a poverty-tied percentage, or
+    one its sentences about the hospital's help name), so the two describe one scale and disagree
+    only on where full help stops. Owensboro Health's FAQ (180004) says "Incomes up to 300% ... are
+    eligible for 100% financial assistance. A minimum of 80% assistance is available for incomes up
+    to 400% ..."; its policy gives 100% assistance to 400%. A value quoted from any other class of
+    document is never weighed, a policy that states no limit contradicts nothing, and an older
+    policy that disagrees does not outvote a current one that agrees. It writes no value: the
+    sheet is held, and the admin has both documents in view."""
+    page = documents.get(source_id)
+    if page is None or _document_class(source_id) != "web":
+        return False
+    stated = [
+        limits
+        for other, text in documents.items()
+        if _document_class(other) == "fap" and (limits := policy_free_care_limits(text))
+    ]
+    if not stated or any(value in limits for limits in stated):
+        return False
+    page_limits = {number for number, _ in _tied_percents(_poverty_text(page))}
+    return bool(set().union(*stated) & (page_limits | assistance_limits_stated(page)))
+
+
 def value_in_quote(value: Any, quote: str) -> bool:
     if isinstance(value, bool):
         return True
@@ -2018,6 +2711,13 @@ def verify_sheet(
     set_aside = set_aside or {}
     report = VerificationReport()
     insured_table = _insured_table(sheet, documents)
+    # What a web page's free-care limit is weighed against (policy_contradicts_web_limit): the
+    # documents the sheet lists, none set aside.
+    sheet_documents = {
+        source.id: documents[source.id]
+        for source in sheet.sources
+        if source.id in documents and source.id not in set_aside
+    }
     for path, cited in sheet.field_paths():
         if cited.layer is Layer.REPORTED:
             report.accepted.append(path)
@@ -2089,6 +2789,11 @@ def verify_sheet(
             and normalize(cited.quote or "") in insured_table[1]
         ):
             report.rejected.append((path, INSURED_TABLE_REASON))
+        elif path == "eligibility.free_care_max_fpl" and policy_contradicts_web_limit(
+            cited.value, cited.source_id or "", sheet_documents
+        ):
+            # Last among the free-care reasons, so a field an older rule rejects keeps that reason.
+            report.rejected.append((path, WEB_LIMIT_CONTRADICTED_REASON))
         elif path == "eligibility.discount_tiers" and discount_range_in_quote(cited.quote or "") & {
             Decimal(tier.discount_percent) for tier in cited.value
         }:
@@ -2113,6 +2818,10 @@ def verify_sheet(
             report.rejected.append((path, REGULATED_COLUMN_REASON))
         elif path == "eligibility.discount_tiers" and tiers_split_by_service(cited.quote or ""):
             report.rejected.append((path, TIERS_SPLIT_REASON))
+        elif path == "eligibility.discount_tiers" and tiers_split_by_balance(
+            cited.quote or "", cited.value, text
+        ):
+            report.rejected.append((path, BALANCE_COLUMNS_REASON))
         elif path == "eligibility.insured_patients_covered" and (
             reason := insured_field_problem(cited.quote or "", bool(cited.value))
         ):
@@ -2121,6 +2830,12 @@ def verify_sheet(
             cited.quote or "", bool(cited.value)
         ):
             report.rejected.append((path, ASSET_REASON))
+        elif path == "eligibility.asset_test" and (
+            reason := asset_test_problem(
+                cited.quote or "", bool(cited.value), text, sheet.hospital.state
+            )
+        ):
+            report.rejected.append((path, reason))
         elif path == "eligibility.residency" and (
             reason := residency_problem(cited.value, cited.quote or "")
         ):

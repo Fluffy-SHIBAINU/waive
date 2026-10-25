@@ -477,13 +477,10 @@ def test_an_asset_test_value_must_be_supported_by_its_quote():
         )
         == "accepted"
     )
-    assert (
-        verdict(
-            path,
-            False,
-            "Asset testing is not required for financial assistance for NHSC facilities.",
-        )
-        == "accepted"
+    # The NHSC clinics' waiver says what false says, but it is not the hospital's policy
+    # (publication audit 2, ThedaCare 521326): asset_test_problem drops it after this check.
+    assert quote_supports_asset_test(
+        "Asset testing is not required for financial assistance for NHSC facilities.", False
     )
     assert (
         verdict(
@@ -794,6 +791,423 @@ def test_insured_field_problem(quote, value, expected):
     )
 
 
+# The amounts-generally-billed cap in other words (task 7.20): Owensboro Health Muhlenberg
+# (180004) published insured_patients_covered=true from its plain language summary, whose only
+# insured patients are the group the price is measured against. _AGB_CLAUSE wants "amounts
+# generally billed" spelled out and _PRICE_CAP_CLAUSE wants "pay" or "billed" as a word, so
+# "responsible for paying more than the amount we generally bill" passed both.
+OWENSBORO_AGB_CAP = (
+    "If OH determines that you are eligible for financial assistance, you will not be personally "
+    "responsible for paying more than the amount we generally bill patients having insurance "
+    "coverage for the same care."
+)
+
+
+def test_insured_covered_from_the_agb_cap_in_other_words_is_rejected():
+    from waive.atlas.verify import PRICE_CAP_REASON, agb_cap_clause_problem, insured_field_problem
+
+    assert agb_cap_clause_problem(OWENSBORO_AGB_CAP, True) == PRICE_CAP_REASON
+    assert insured_field_problem(OWENSBORO_AGB_CAP, True) == PRICE_CAP_REASON
+    path = "eligibility.insured_patients_covered"
+    assert verdict(path, True, OWENSBORO_AGB_CAP) == PRICE_CAP_REASON
+
+
+# One-clause caps whose only insured words are the comparison group: still rejected.
+_AGB_CAP_PARAPHRASES = [
+    # Kettering Health (OH)
+    "If you are eligible for financial assistance under this policy, Kettering Health will not "
+    "charge more for your emergency or other medically necessary care than the amounts we "
+    "generally bill to individuals who have insurance for such care.",
+    # PMC
+    "PMC will not charge a patient who qualifies for financial assistance more for emergency or "
+    "other medically necessary services than the amount that PMC generally bills patients with "
+    "insurance for the same services.",
+    # JTDMH
+    "Notwithstanding the sliding scale described above, where there is an award of financial "
+    "assistance that does not cover 100% of gross charges for the service, the amounts charged "
+    "to patients eligible under this policy for discounted care will not be more than the "
+    "amount JTDMH generally bills patients having insurance for such care under Medicare "
+    "fee-for-service or private health insurers.",
+    # MUSC
+    "The amounts charged to patients eligible under this policy will not be more than the amount "
+    "MUSC Health generally bills patients having insurance under Medicare.",
+    # Cleveland Clinic: the plain language summary, and one bullet of its application, alone.
+    "If your annual family income is between 251% and 400% of the FPG, you will receive care "
+    "discounted to the amount we generally bill insured patients for such services.",
+    "If you receive financial assistance under our policy, you will not be charge more for "
+    "medically necessary services than the amount we generally bill patients having commercial "
+    "insurance.",
+    "Not more than those generally billed to individuals who have insurance covering such care.",
+    "Charges to FAP-eligible patients are limited to the amount we generally bill patients with "
+    "commercial insurance.",
+    "Eligible patients will receive a discount equal to the average generally charged to insured "
+    "patients.",
+    # The comparison word may sit inside the benchmark ("equal to that generally charged").
+    "Eligible patients are charged an amount equal to that generally charged to insured patients.",
+    "Eligible patients will be responsible for no more than the amounts generally charged by the "
+    "hospital to individuals who have health insurance coverage.",
+    # A trailing period or space and a decimal point are no clause boundary.
+    OWENSBORO_AGB_CAP + "   ",
+    "Patients between 200.5% and 400% of the FPG will not be responsible for paying more than the "
+    "amount we generally bill insured patients.",
+    # The comparison forms: "greater than", "higher than", "limit of".
+    "Charges to eligible patients will be no greater than the amount we generally bill insured "
+    "patients.",
+    "Charges to eligible patients will be no higher than the amount we generally bill insured "
+    "patients.",
+    "Eligible patients' charges are subject to a limit of the amount we generally bill insured "
+    "patients.",
+]
+
+
+@pytest.mark.parametrize("quote", _AGB_CAP_PARAPHRASES)
+def test_agb_cap_in_other_words_is_rejected_for_true(quote):
+    from waive.atlas.verify import PRICE_CAP_REASON, agb_cap_clause_problem, insured_field_problem
+
+    assert agb_cap_clause_problem(quote, True) == PRICE_CAP_REASON
+    assert insured_field_problem(quote, True) == PRICE_CAP_REASON
+
+
+@pytest.mark.parametrize("quote", [OWENSBORO_AGB_CAP, *_AGB_CAP_PARAPHRASES])
+def test_agb_cap_in_other_words_never_fires_on_false(quote):
+    from waive.atlas.verify import (
+        INSURED_LEFT_OUT_REASON,
+        agb_cap_clause_problem,
+        insured_field_problem,
+    )
+
+    # False is the False branch's call: these quotes leave nobody out.
+    assert agb_cap_clause_problem(quote, False) is None
+    assert insured_field_problem(quote, False) == INSURED_LEFT_OUT_REASON
+
+
+def test_agb_cap_in_other_words_leaves_false_exclusions_to_the_false_branch():
+    from waive.atlas.verify import PRICE_CAP_REASON, agb_cap_clause_problem, insured_field_problem
+
+    # A real exclusion beside the paraphrased cap still supports false.
+    excluded = (
+        "Insured patients are not eligible for financial assistance. Uninsured patients are "
+        "responsible for no more than the amount we generally bill insured patients."
+    )
+    assert agb_cap_clause_problem(excluded, False) is None
+    assert insured_field_problem(excluded, False) is None
+    # The 7.17 price cap still rejects an exclusion that sits beside a cap in its own verbs.
+    beside = (
+        "Financial assistance is available only to uninsured patients, who will not pay more than "
+        "the amount we generally bill insured patients."
+    )
+    assert agb_cap_clause_problem(beside, False) is None
+    assert insured_field_problem(beside, False) == PRICE_CAP_REASON
+
+
+# Caps the 7.17 rules already reject keep their reason.
+@pytest.mark.parametrize(
+    ("quote", "expected"),
+    [
+        ("Uninsured patients who qualify will be charged no more than the amount the hospital "
+         "generally bills insured patients.", "price cap"),
+        ("Discounted charges cannot exceed the amount we generally bill patients covered by "
+         "private insurers.", "insured"),
+        ("FAP-eligible members are charged no more than the amount we generally bill commercially "
+         "insured members.", "price cap"),
+        ("Patients whose health plan leaves a balance will not be charged more than the amount we "
+         "generally bill insured patients.", "price cap"),
+        ("Patients whose health plan leaves a balance qualify for care discounted to the amounts "
+         "generally billed to insured patients.", "agb"),
+        ("Medicare patients who qualify will not pay more than the amount the hospital generally "
+         "bills patients with commercial insurance.", "price cap"),
+        ("You will not pay more than the amount we generally bill for the same care.",
+         "price cap"),
+    ],
+)  # fmt: skip
+def test_agb_cap_in_other_words_keeps_the_717_reasons(quote, expected):
+    from waive.atlas.verify import (
+        INSURED_REASON,
+        PRICE_CAP_REASON,
+        agb_cap_clause_problem,
+        insured_field_problem,
+    )
+
+    reasons = {"agb": AGB_CAP_REASON, "insured": INSURED_REASON, "price cap": PRICE_CAP_REASON}
+    assert insured_field_problem(quote, True) == reasons[expected]
+    if expected == "insured":
+        assert agb_cap_clause_problem(quote, True) is None  # no insured word at all
+
+
+# Kept: insured patients named outside the benchmark (in words _INSURED_WORDS lists or not, or
+# past a clause boundary), a benchmark that is no comparison, and wordings the rule does not read.
+_AGB_CAP_KEPT = [
+    # 180004's own policy, the sentences a re-cite would use.
+    "This policy establishes the Financial Assistance Program that is available to Uninsured "
+    "Patients and Patients with a balance due after insurance and copays",
+    "If you are uninsured or have a balance remaining after insurance, you will generally "
+    "qualify for discounted Emergency and other Medically Necessary Care under OH's Financial "
+    "Assistance Program",
+    # Baptist Health
+    "If you are uninsured or your insurance does not allow emergency or medically necessary care "
+    "provided by a Baptist Health hospital, then you may be allowed a discount that limits your "
+    "payment responsibility to the amounts generally billed to individuals who have insurance "
+    "covering such care.",
+    # 040055 (AR)
+    "Insured patients receiving emergency or medically necessary care that is not allowed by the "
+    "patient's insurance policy may also be given a discount from gross charges that limits "
+    "payment responsibility to the amounts generally billed [AGB] by each hospital.",
+    "Insured patients will not be charged more than the amount we generally bill insured "
+    "patients for the same care.",
+    "Underinsured patients will not pay more than the amount we generally bill patients having "
+    "insurance coverage.",
+    "Eligible patients will not pay more than the amount we generally bill patients having "
+    "insurance, and insured patients may also apply for help with their deductibles.",
+    "Services that are generally billed to insured patients are eligible for financial assistance.",
+    # 301309 and 271330
+    "Insured patients will not have the AGB applied 2. The FA discount will be applied directly "
+    "to the balance",
+    "Eligible patients with insurance coverage are not personally responsible to pay more than "
+    "AGB after all payments by the health insurer have been applied.",
+    # Insured patients named as a health plan, insurer, third-party payer, Medicare, coverage or
+    # cost-sharing in another clause.
+    "Financial assistance is available to uninsured patients and to patients with a balance after "
+    "their health plan has paid. Charges to eligible patients are limited to the amount we "
+    "generally bill patients with insurance for the same care.",
+    "Financial assistance is available to uninsured patients and to patients with a balance "
+    "remaining after their insurer pays. You will not be personally responsible for paying more "
+    "than the amount we generally bill insured patients.",
+    "The Financial Assistance Program is available for patient balances remaining after payment "
+    "by any third-party payer. FAP-eligible patients receive care discounted to the amount the "
+    "hospital generally bills to patients with insurance.",
+    "Patients covered by Medicare, Medicaid or a commercial health plan who cannot pay their "
+    "remaining balance may apply; approved patients' charges will not exceed the amount we "
+    "generally bill insured patients.",
+    "Financial assistance is available to all patients regardless of their coverage status, and "
+    "an eligible patient's charges will be limited to the amount that we generally bill patients "
+    "who have health insurance.",
+    "Financial assistance is available for patient cost-sharing balances. Discounted charges will "
+    "not exceed the amount the hospital generally bills patients having insurance coverage.",
+    "OH offers financial assistance to those who have out\u2010of\u2010 pocket responsibilities "
+    "they cannot afford; you will not be personally responsible for paying more than the amount "
+    "we generally bill patients having insurance coverage.",
+    "If you have a health plan, any balance you owe after it pays is eligible, and your charges "
+    "will not exceed the amount we generally bill patients with insurance.",
+    "\u2022 uninsured patients \u2022 patients whose insurer has denied the claim \u2022 care is "
+    "discounted to the amount we generally bill insured patients",
+    # The benchmark is what the help is applied to, not a comparison.
+    "Financial assistance may be applied to the amounts we generally bill patients with insurance "
+    "once their claims have been processed.",
+    "Assistance is applied to the amount we generally bill insured patients, never more.",
+    "Regardless of income, help is applied to the amount we generally bill insured patients.",
+    # Only the comparison span is cut; an earlier benchmark keeps its insured words.
+    "Help applied to the amounts we generally bill patients with insurance is never more than the "
+    "amount we generally bill insured patients.",
+    # Other wordings that name insured patients beside the cap.
+    "Financial assistance is available to all patients regardless of insurance status || "
+    "Eligible patients will not be personally responsible for paying more than the amount we "
+    "generally bill insured patients.",
+    "Uninsured and underinsured patients may apply. Charges are limited to the amount we "
+    "generally bill patients having insurance coverage.",
+    "If you are uninsured or have a balance remaining after insurance, you will not be "
+    "responsible for paying more than the amount we generally bill patients having insurance "
+    "coverage.",
+    "Patients with high-deductible plans may qualify; charges are discounted to the amount the "
+    "hospital generally bills insured patients.",
+    "Both insured and uninsured patients may apply, and charges are limited to the amount that "
+    "PMC generally bills patients with insurance.",
+    "Assistance covers coinsurance and co-pays; you will be charged no more than the amount we "
+    "generally bill patients with insurance.",
+    "Patients who have insurance coverage and a remaining balance are eligible; their discounted "
+    "charges will not exceed those generally billed to patients who have insurance.",
+    "Eligible patients' charges are limited to the amount we generally bill patients having "
+    "insurance, but insured patients must first exhaust their benefits.",
+    "Financial assistance applies to charges that are generally billed to insured patients "
+    "after their plan pays.",
+    "Assistance is offered to those generally billed as insured patients who have a remaining "
+    "balance.",
+    "Under- insured patients may apply; charges are limited to the amount we generally bill "
+    "patients with insurance.",
+    "Charges that exceed what we generally bill insured patients are written off for patients "
+    "with a health plan.",
+    # The Cleveland Clinic application block cited whole: its bullets are clause boundaries.
+    "If you are eligible for financial assistance under our policy, you will receive free or "
+    "discounted assistance according to the following income criteria: \u2022 If your annual "
+    "family income is up to 250% of the FPG, you will receive free care, \u2022 If your annual "
+    "family income is between 251% and 400% of the FPG, you will receive care discounted to "
+    "the amount we generally bill insured patients for such services.",
+    # The second review: other list glyphs, a newline list, a colon or dash joint, ", so", and
+    # spellings of out-of-pocket and co-pay that _INSURED_WORDS misses.
+    "\u25cf Uninsured patients \u25cf Patients whose insurer has denied the claim \u25cf Care is discounted to "
+    "the amount we generally bill insured patients",
+    "Who may apply:\nUninsured patients\nPatients with a balance after their health plan pays\n"
+    "Approved patients receive care discounted to the amount we generally bill insured patients",
+    "Patients who cannot afford their out of pocket costs may qualify for care discounted to the "
+    "amount we generally bill insured patients.",
+    "Patients who cannot afford their co payments may qualify for care discounted to the amount "
+    "we generally bill insured patients.",
+    "Who qualifies: uninsured patients and patients whose health plan leaves a balance - care is "
+    "discounted to the amount we generally bill insured patients.",
+    "Financial assistance covers the balance left after a health plan pays, so eligible patients "
+    "are never responsible for paying more than the amount we generally bill patients with "
+    "insurance.",
+    "OH helps those who have out\u2010of\u2010 pocket responsibilities they cannot afford, who will not "
+    "be personally responsible for paying more than the amount we generally bill patients having "
+    "insurance coverage.",
+    # Not read: an OCR split, "usually bill", the acronym.
+    "you will not be personally responsible for paying more than the a mount we generally bill "
+    "patients having insurance coverage.",
+    "you will not be personally responsible for paying more than the amount we usually bill "
+    "patients having insurance coverage.",
+    "Financial assistance discounts never leave the patient owing more than AGB for insured "
+    "patients.",
+    "Charges to eligible patients will not be in excess of the amount we generally bill insured "
+    "patients.",
+    # Bare "less", "equal" and "equivalent" are no comparison: only "less than", "equal to" and
+    # "equivalent to" are. The benchmark phrase here is what the help is applied to.
+    "Patients with income of 200% FPL or less may have financial assistance applied to the "
+    "amounts we generally bill patients with insurance once their claims have been processed.",
+    "Underinsured patients with income of 200% FPL or less receive care discounted to the amount "
+    "we generally bill insured patients.",
+    "As an equal opportunity provider, we apply financial assistance to the amounts we generally "
+    "bill patients with insurance once their claims have been processed.",
+    "Assistance of equivalent value is applied to the amounts we generally bill patients with "
+    "insurance once their claims have been processed.",
+    # The task 1 review. A tab list and one-character list markers are clause boundaries.
+    "Who may apply\tUninsured patients\tPatients whose health plan pays part of the bill\t"
+    "Approved patients receive care discounted to the amount we generally bill insured patients",
+    "Eligible patients include (a) uninsured patients (b) patients whose health plan leaves a "
+    "balance (c) all of whom receive care discounted to the amount we generally bill insured "
+    "patients.",
+    "Eligible patients include 1) uninsured patients 2) patients whose health plan leaves a "
+    "balance 3) all of whom receive care discounted to the amount we generally bill insured "
+    "patients.",
+    "Eligible patients include (1) uninsured patients (2) patients whose health plan leaves a "
+    "balance (3) all of whom receive care discounted to the amount we generally bill insured "
+    "patients.",
+    # Insured words split by a PDF line-end hyphen.
+    "Patients who cannot afford their co- payments may qualify for care discounted to the amount "
+    "we generally bill insured patients.",
+    "Patients who cannot afford their co -pays may qualify for care discounted to the amount we "
+    "generally bill insured patients.",
+    "Patients who cannot afford a co- pay may qualify for care discounted to the amount we "
+    "generally bill insured patients.",
+    "Patients who cannot afford their deduct- ibles may qualify for care discounted to the amount "
+    "we generally bill insured patients.",
+    "Patients whose insur- ance leaves a balance qualify for care discounted to the amount we "
+    "generally bill insured patients.",
+    "Patients who are in- sured and cannot pay their balance qualify for care discounted to the "
+    "amount we generally bill insured patients.",
+    "Patients who cannot afford their coin- surance may qualify for care discounted to the amount "
+    "we generally bill insured patients.",
+    # "limited income" and "for more information" are no comparison.
+    "Patients with limited income may have financial assistance applied to the amounts we "
+    "generally bill patients with insurance once their claims have been processed.",
+    "For more information about the amounts we generally bill insured patients, call Patient "
+    "Financial Services.",
+    # Insured patients named as helped in coverage words (S5 among them).
+    "Patients with or without coverage who qualify receive care discounted to the amount we "
+    "generally bill insured patients.",
+    "Patients with or without health coverage who qualify will not be personally responsible for "
+    "paying more than the amount we generally bill patients having insurance coverage.",
+    "Regardless of coverage, qualifying patients receive care discounted to the amount we "
+    "generally bill insured patients.",
+    "Regardless of coverage status, qualifying patients are never responsible for paying more "
+    "than the amount we generally bill patients with insurance.",
+    "Regardless of insurance status, qualifying patients receive care discounted to the amount "
+    "we generally bill insured patients.",
+    "Every FAP-eligible patient, whether or not they have health coverage, will receive care "
+    "discounted to the amount the hospital generally bills patients with insurance.",
+    "Whether or not you have coverage, you will not be personally responsible for paying more "
+    "than the amount we generally bill patients having insurance coverage.",
+    "Whether or not the patient has health coverage, charges are limited to the amount we "
+    "generally bill insured patients.",
+    "All eligible patients, including those with a health plan, receive care discounted to the "
+    "amount we generally bill insured patients.",
+    "All eligible patients, including patients with commercial coverage, receive care discounted "
+    "to the amount we generally bill insured patients.",
+    "All eligible patients, including patients with insurance, receive care discounted to the "
+    "amount we generally bill insured patients.",
+    # Close variants: a possessive, "are covered by a health plan", "with or without a health
+    # plan", "including those with coverage".
+    "Patients may apply regardless of their coverage and will not be responsible for paying more "
+    "than the amount we generally bill insured patients.",
+    "Regardless of the patient\u2019s coverage status, charges are limited to the amount we generally "
+    "bill insured patients.",
+    "Every FAP-eligible patient, whether or not they are covered by a health plan, will receive "
+    "care discounted to the amount the hospital generally bills patients with insurance.",
+    "Whether or not the patient is covered by insurance, charges are limited to the amount we "
+    "generally bill patients having insurance coverage.",
+    "Eligible patients with or without a health plan will receive care discounted to the amount "
+    "we generally bill insured patients.",
+    "Eligible patients, including those with coverage, receive care discounted to the amount we "
+    "generally bill insured patients.",
+    # "* " and "+ " list marks.
+    "* Uninsured patients * Patients whose health plan leaves a balance * Care is discounted to "
+    "the amount we generally bill insured patients",
+    "+ Uninsured patients + Patients whose health plan leaves a balance + Care is discounted to "
+    "the amount we generally bill insured patients",
+]
+
+
+@pytest.mark.parametrize("quote", _AGB_CAP_KEPT)
+def test_agb_cap_in_other_words_keeps_insured_named_elsewhere(quote):
+    from waive.atlas.verify import agb_cap_clause_problem, insured_field_problem
+
+    assert agb_cap_clause_problem(quote, True) is None
+    assert insured_field_problem(quote, True) is None
+
+
+# List glyphs, written as escapes so none can vanish: the bullets, the middle dot, the Symbol
+# font's Private Use Area bullets (U+F0B7 in 256 stored documents, U+F0A7, U+F0FC, U+F0D8,
+# U+F076), the check mark, the white circle, the pointer, the diamond and the bullet operator.
+_LIST_GLYPHS = [
+    "\u2022", "\u25cf", "\u25aa", "\u25e6", "\u25a0", "\u27a2", "\u00b7", "\uf0b7", "\uf0a7",
+    "\uf0fc", "\uf0d8", "\uf076", "\u2713", "\u25cb", "\u25ba", "\u2756", "\u2219",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("glyph", _LIST_GLYPHS, ids=[f"U+{ord(g):04X}" for g in _LIST_GLYPHS])
+def test_agb_cap_in_other_words_keeps_a_glyph_list(glyph):
+    from waive.atlas.verify import agb_cap_clause_problem, insured_field_problem
+
+    quote = (
+        f"{glyph} Uninsured patients {glyph} Patients whose insurer has denied the claim {glyph} "
+        "Care is discounted to the amount we generally bill insured patients"
+    )
+    assert agb_cap_clause_problem(quote, True) is None
+    assert insured_field_problem(quote, True) is None
+
+
+@pytest.mark.parametrize(
+    "joint",
+    [". ", "; ", " || ", *(f" {glyph} " for glyph in _LIST_GLYPHS), ": ", " - ", "\n", "\t",
+     " (a) ", " 1) ", " (1) ", " * ", " + ", ", and ", ", but ", ", while ", ", however ",
+     ", although ",
+     ", so "],
+)  # fmt: skip
+def test_agb_cap_in_other_words_steps_aside_at_a_clause_boundary(joint):
+    from waive.atlas.verify import agb_cap_clause_problem, insured_field_problem
+
+    # A second clause may name insured patients in words _INSURED_WORDS does not list.
+    quote = OWENSBORO_AGB_CAP.rstrip(".") + joint + "patients whose health plan leaves a balance."
+    assert agb_cap_clause_problem(quote, True) is None
+    assert insured_field_problem(quote, True) is None
+
+
+@pytest.mark.xfail(
+    strict=True, reason="residual: one clause naming insured patients by payer words"
+)
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Patients whose health plan leaves a balance qualify for care discounted to the amount we "
+        "generally bill insured patients.",
+        "Medicare patients who qualify will receive care discounted to the amount the hospital "
+        "generally bills patients with commercial insurance.",
+    ],
+)
+def test_agb_cap_in_other_words_residual_payer_words_in_one_clause(quote):
+    from waive.atlas.verify import insured_field_problem
+
+    assert insured_field_problem(quote, True) is None
+
+
 def test_a_discount_given_as_a_range_or_a_floor_is_not_one_tier():
     from waive.atlas.verify import RANGE_REASON, discount_range_in_quote
 
@@ -1040,6 +1454,733 @@ def test_a_true_asset_test_is_not_supported_by_a_quote_that_rules_assets_out():
     )
     # A partial exemption still means the rest of the assets are looked at.
     assert verdict(path, True, ADVENTIST_ASSETS) == "accepted"
+
+
+# Publication audit 2 (task 7.20): asset_test read from the wrong place. ThedaCare New London
+# (521326) published false from the NHSC clinics' sliding-fee waiver, which covers the listed
+# clinics, not the hospital; Providence Holy Family (500077) published true from a general
+# sentence whose own paragraph leaves assets out for households under 300% FPL. Excerpts verbatim
+# from the stored documents named beside them.
+
+# fap-a60df6ebc3267ca9, ThedaCare Caring Hearts policy, Appendix B.
+THEDACARE_APPENDIX_B = (
+    "2. Appendix B- National Health Service Corp (NHSC)\n1. ThedaCare only reviews household size "
+    "and income for Primary Care\nand Behavioral Health services at the following ThedaCare "
+    "facilities in accordance with this\nPolicy. ... Rural\nfacilities include:\n3. TC Physicians - "
+    "Eastridge TC Physicians - Berlin Family Practice\n... TC Physicians - Wild Rose\n4. NHSC certified "
+    'Clinics: "Asset testing is not required for financial assistance for NHSC\nfacilities. Patients '
+    "will not be denied based on ability to qualify for or participation in\ngovernment programs "
+    'such as Medicaid"\n\n3. Appendix C- 2026 AGB CALCULATION'
+)
+THEDACARE_QUOTE = (
+    "Asset testing is not required for financial assistance for NHSC facilities. Patients will not "
+    "be denied based on ability to qualify for or participation in government programs such as "
+    "Medicaid"
+)
+# application-84fffcfe618d9206, Southern Illinois Healthcare application (Herrin Hospital, 140011).
+SIH_QUOTE = (
+    "*Assets are not required for National Health Services Corps (NHSC) Location at SIH Primary "
+    "Care Harrisburg, Eldorado Primary Care, HMC Marion Clinic, Logan Primary Care-West Frankfort"
+)
+
+# fap-c6623441d6342973, Providence Washington policy (PSJH RCM 002 WA).
+PROVIDENCE_WA = (
+    "Individual Financial Situation: A patient\u2019s income, certain assets, and expenses will be used "
+    "in assessing the patient\u2019s individual financial situation. Additionally, Providence will "
+    "consider and collect information related to assets as required by the Centers for Medicare "
+    "and Medicaid Services (CMS) for Medicare cost reporting, which applies to Medicare patients "
+    "who do not also have Medicaid insurance. ... Any asset information obtained by the hospital in "
+    "evaluating a patient for charity care will not be used for collection activities. Also, assets "
+    "will not be considered for households under 300% of the \nfederal poverty level, except for "
+    "Medicare patients who do not also have Medicaid insurance, as required by CMS \nfor Medicare "
+    "cost reporting. \nIncome Qualifications: The patient\u2019s income, based on FPL, may be used to "
+    "determine eligibility for financial assistance."
+)
+PROVIDENCE_QUOTE = (
+    "Individual Financial Situation: A patient\u2019s income, certain assets, and expenses will be used "
+    "in assessing the patient\u2019s individual financial situation."
+)
+# fap-e677840d69c767e5, Providence Montana policy: the same paragraph without the 300% band.
+PROVIDENCE_MT = (
+    "Individual Financial Situation: A patient\u2019s income, certain assets, and expenses will be used "
+    "in assessing the patient\u2019s individual financial situation. ... Only one current account "
+    "statement will be required to verify monetary assets. Income Qualifications: The patient\u2019s "
+    "income, based on FPL, may be used to determine eligibility for financial assistance."
+)
+# fap-2c006d5c8b5c4aeb, Gundersen Boscobel (521344): the quote carries the exemption itself.
+GUNDERSEN_QUOTE = (
+    "Based on an assessment of an applicant's family income, assets, and medical obligations, "
+    "eligible applicants may receive the following assistance.  (An asset test is not applicable "
+    "to families with annual income at or below 200% of the most current FPG)."
+)
+# fap-3bd68eeaad37e599, Indiana Regional Medical Center (390173).
+IRMC_QUOTE = (
+    "**Proof of Assets does not apply to applicants at or below 200% of the current Federal "
+    "Poverty Level.**"
+)
+# fap-4cddbe3bffcdf9ea, Catholic Health (330279): assets left out ABOVE 150%.
+CATHOLIC_QUOTE = (
+    "For those individuals where income is greater than 150% of the FPL, liquid assets will not be "
+    "considered when determining eligibility for financial assistance."
+)
+# fap-78d722f99fdbff5d, Catholic Health Long Island (330141, published true): the skeptic's false
+# positive. Assets count from 100% FPL; above 150% only LIQUID assets are left out, and business
+# equity, real estate and (100-150%) savings over six months' income still count.
+CATHOLIC_LI_QUOTE = (
+    "Assets, subject to the exclusions listed below, may be considered for individuals with income "
+    "greater than or equal to the federal poverty level to 'upgrade' the amount owed, up to the "
+    "maximum payment amount, but not to deny financial assistance."
+)
+CATHOLIC_LI = (
+    CATHOLIC_LI_QUOTE + " Therefore, Catholic Health will convert available assets to income for "
+    "comparison to poverty guidelines, on a dollar for dollar basis; however, it will exclude from "
+    "consideration the following assets in considering whether the patient meets the financial "
+    "assistance criteria:\n\n* Savings accounts and other liquid assets with balances of less than "
+    "six months of income\n* Assets held in a tax-deferred or comparable retirement savings "
+    "account\n* College savings accounts\n* All personal property, including but not limited to, "
+    "household goods, wedding/engagement rings and medical equipment\n* Available business equity "
+    "below $50,000\n* Automobiles used regularly by a patient or immediate family members\n* Other "
+    "assets at Catholic Health\u2019s discretion that is believed to be in the patient\u2019s best interest "
+    "to exempt\n\nFor those individuals where income is greater than 150% of the FPL, liquid assets "
+    "will not be considered when determining eligibility for financial assistance.\n\nc. Deposits"
+)
+# fap-5634a81a5da7d3a1, TidalHealth.
+TIDAL = (
+    "TidalHealth will provide free medically necessary care to patients with family income at or "
+    "below 200% of the federal poverty level . TidalHealth will not perform asset testing on "
+    "patients with based incomes at or below 200% Federal poverty levels when determining "
+    "eligibility for sliding fee schedule."
+)
+# fap-4afe161bca6f3e85, Bellin: the band belongs to NHSC service areas.
+BELLIN = (
+    "An asset test is not applicable to families w ith annual income at or below 200% of the most "
+    "current FPG for those service areas that participate in the National Health Service Corps "
+    "Program (NHSC)."
+)
+# fap-849172864f0b3d8d, AdventHealth: the 200% sentence belongs to rural facilities and clinics.
+ADVENT = (
+    "o Rural facilities and clinics shall ensure that no patient is denied access to services due "
+    "to inability to pay, and that a discounted/sliding fee schedule is available based solely on "
+    "family size and household income in accordance with current Federal Poverty Guidelines. "
+    "Eligibility for sliding fee discounts for patients at or below 200% of the Federal Poverty "
+    "Guidelines shall not require asset verification, credit checks, or application for Medicaid, "
+    "Medicare, or third-party insurance coverage, except where patients are covered by Medicare "
+    "that have specific requirements that apply. Facilities must maintain accurate documentation."
+)
+ADVENT_QUOTE = (
+    "In addition to evaluation of income level outlined above, an asset means test may also be "
+    "applied to Medicare recipients only."
+)
+# fap-9071f38f72b1cc2c, Aspirus: a band for the listed NHSC facilities.
+ASPIRUS = (
+    "For the purpose of NHSC participation at Aspirus Iron River, Aspirus Ironwood, Aspirus "
+    "Keweenaw, Aspirus Langlade, and Aspirus Ontonagon, patients applying for assistance with "
+    "services at these facilities are not required to provide asset information if their income "
+    "is below 200% of the federal poverty limit."
+)
+
+
+WAIVER, BAND, CONTESTED = "clinic waiver", "income band", "contested"
+
+
+def asset_clause(quote, value, document, state=None):
+    """Which clause of asset_test_problem drops an asset_test field: WAIVER (false read from an
+    NHSC clinic waiver), BAND (true against the policy's own income-band exemption) or None."""
+    from waive.atlas.verify import (
+        ASSET_CLINIC_WAIVER_REASON,
+        ASSET_INCOME_BAND_REASON,
+        asset_test_problem,
+    )
+
+    reason = asset_test_problem(quote, value, document, state)
+    return {None: None, ASSET_CLINIC_WAIVER_REASON: WAIVER, ASSET_INCOME_BAND_REASON: BAND}[reason]
+
+
+def test_asset_test_reasons_fit_the_notes_and_never_hold():
+    from waive.atlas.verify import (
+        ASSET_CLINIC_WAIVER_REASON,
+        ASSET_INCOME_BAND_REASON,
+        HOLDING_REASONS,
+    )
+    from waive.cli import NOTES_CHARS
+
+    assert ASSET_CLINIC_WAIVER_REASON == (
+        "quote is the asset waiver of the NHSC clinics' sliding fee, not the hospital's policy"
+    )
+    assert ASSET_INCOME_BAND_REASON == (
+        "the policy leaves assets out for some incomes; a yes-or-no asset test misstates it"
+    )
+    for reason in (ASSET_CLINIC_WAIVER_REASON, ASSET_INCOME_BAND_REASON):
+        assert len(f"eligibility.asset_test: {reason}") <= NOTES_CHARS
+        # asset_test is not an income rule: the field goes, the sheet stays.
+        assert reason not in HOLDING_REASONS
+
+
+# --- clause A: an NHSC clinic waiver read as the hospital's "no asset test" -----------------------
+
+
+def test_asset_test_from_thedacares_nhsc_waiver_is_dropped():  # 521326, flagged
+    assert asset_clause(THEDACARE_QUOTE, False, THEDACARE_APPENDIX_B, "WI") == WAIVER
+
+
+def test_asset_waiver_for_clinics_only_reads_sihs_nhsc_footnote():  # 140011 Herrin Hospital
+    from waive.atlas.verify import asset_waiver_for_clinics_only
+
+    assert asset_waiver_for_clinics_only(SIH_QUOTE, False)
+
+
+def test_asset_waiver_for_clinics_only_keeps_a_quote_cut_before_nhsc():
+    # The quote is read alone, never widened into its sentence in the document: no stored sheet
+    # quotes a cut-off waiver, and widening dropped hospital-wide sentences followed by an NHSC
+    # one (edge A02).
+    quote = "Asset testing is not required for financial assistance"
+    assert asset_clause(quote, False, THEDACARE_APPENDIX_B) is None
+
+
+def test_asset_waiver_for_clinics_only_does_not_read_nhsc_elsewhere_in_the_document():
+    document = "Assets are not considered. " + THEDACARE_APPENDIX_B
+    assert asset_clause("Assets are not considered.", False, document) is None
+
+
+def test_asset_waiver_for_clinics_only_keeps_a_joined_quote_with_a_hospital_wide_span():
+    quote = "Asset testing is not required for financial assistance || Patients will not be denied"
+    assert asset_clause(quote, False, THEDACARE_APPENDIX_B) is None
+
+
+def test_asset_waiver_for_clinics_only_drops_a_joined_quote_whose_waivers_all_name_the_sites():
+    from waive.atlas.verify import asset_waiver_for_clinics_only
+
+    quote = THEDACARE_QUOTE + " || Assets are not considered for the NHSC program."
+    assert asset_waiver_for_clinics_only(quote, False)
+
+
+def test_asset_waiver_for_clinics_only_keeps_a_waiver_naming_the_hospital():
+    from waive.atlas.verify import asset_waiver_for_clinics_only
+
+    quote = "Asset testing is not required for NHSC sites, which include Grand County Hospital."
+    assert not asset_waiver_for_clinics_only(quote, False)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Assets are not considered in the means-test.",  # 050139
+        "There is no asset test used for this determination, and the size of the outstanding "
+        "medical debt will not be considered in the determination.",  # 231310 Scheurer
+        "Monetary assets are not considered in determining eligibility for Charity Care or "
+        "Discount Payment. Eligibility is based solely on family income and family size under "
+        "current FPL guidelines.",  # 050738
+        "Legacy Health does not consider assets to reduce the charity care discount.",  # 380007
+        "Patients assets are not considered when reviewing eligibility for financial "
+        "assistance.",  # 330014
+        "Assets and employment status are not considered in qualifying for this program.",  # 360131
+    ],
+)
+def test_asset_waiver_for_clinics_only_keeps_a_hospital_wide_no_asset_test(quote):
+    from waive.atlas.verify import asset_waiver_for_clinics_only
+
+    assert asset_waiver_for_clinics_only(quote, False) is False
+    assert asset_clause(quote, False, quote) is None
+
+
+def test_asset_waiver_for_clinics_only_never_touches_true():
+    from waive.atlas.verify import asset_waiver_for_clinics_only
+
+    assert asset_waiver_for_clinics_only(SIH_QUOTE, True) is False
+
+
+# --- clause B: true against the policy's own income-band exemption --------------------------------
+
+
+def test_asset_test_against_providences_300_percent_band_is_dropped():  # 500077, flagged
+    assert asset_clause(PROVIDENCE_QUOTE, True, PROVIDENCE_WA, "WA") == BAND
+
+
+def test_assets_left_out_for_an_income_band_reads_a_quoted_band():  # 521344, 390173
+    from waive.atlas.verify import assets_left_out_for_an_income_band
+
+    assert assets_left_out_for_an_income_band(GUNDERSEN_QUOTE, True, GUNDERSEN_QUOTE, "WI")
+    assert assets_left_out_for_an_income_band(IRMC_QUOTE, True, IRMC_QUOTE, "PA")
+
+
+def test_assets_left_out_above_a_band_are_left_for_the_owner():  # 330279, New York's 150% rule
+    # Band-first sentences and above-type comparators never fire: 330279 (held) and 330141 go to
+    # the owner.
+    from waive.atlas.verify import assets_left_out_for_an_income_band
+
+    assert not assets_left_out_for_an_income_band(CATHOLIC_QUOTE, True, CATHOLIC_QUOTE, "NY")
+
+
+def test_asset_test_keeps_catholic_health_long_islands_partial_exemption():  # 330141, published
+    # A liquid-only exemption above 150% FPL: under the 7.9 principle a partial exemption means
+    # assets ARE tested, so true is not a misreading.
+    assert asset_clause(CATHOLIC_LI_QUOTE, True, CATHOLIC_LI, "NY") is None
+
+
+def test_assets_left_out_for_an_income_band_reads_tidalhealths_band():
+    from waive.atlas.verify import assets_left_out_for_an_income_band
+
+    assert assets_left_out_for_an_income_band("Assets will be reviewed.", True, TIDAL, "MD")
+
+
+def test_asset_test_keeps_the_same_quote_without_the_band():  # 270014 Providence Montana
+    assert asset_clause(PROVIDENCE_QUOTE, True, PROVIDENCE_MT, "MT") is None
+
+
+def test_assets_left_out_for_an_income_band_never_touches_false():
+    from waive.atlas.verify import assets_left_out_for_an_income_band
+
+    assert assets_left_out_for_an_income_band(CATHOLIC_QUOTE, False, PROVIDENCE_WA, "WA") is False
+
+
+def test_assets_left_out_for_an_income_band_skips_another_states_addendum():
+    document = (
+        "Washington addendum. Assets will not be considered for households under 300% of the "
+        "federal poverty level."
+    )
+    assert asset_clause("Assets will be reviewed.", True, document, "OR") is None
+    # For WA the scope-heading guard skips it too: "addendum" names the sentence before.
+    assert asset_clause("Assets will be reviewed.", True, document, "WA") is None
+    # The other-state guard alone, the state named in the sentence after.
+    document = (
+        "Assets will not be considered for households under 300% of the federal poverty level. "
+        "These terms cover Washington."
+    )
+    assert asset_clause("Assets will be reviewed.", True, document, "OR") is None
+    assert asset_clause("Assets will be reviewed.", True, document, "WA") == BAND
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        BELLIN,  # NHSC service areas
+        ADVENT,  # rural facilities and clinics, named in the sentence before
+        ASPIRUS,  # "at these facilities", NHSC participation
+    ],
+)
+def test_assets_left_out_for_an_income_band_skips_a_clinic_band(document):
+    from waive.atlas.verify import assets_left_out_for_an_income_band
+
+    quote = "Certain assets will be considered."
+    assert assets_left_out_for_an_income_band(quote, True, document) is False
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        # fap-47a625b08e1929af: an asset limit written in FPL units, not an income band.
+        "Free Care: a 100% waiver ... with annualized family incomes at or below 200% of the "
+        "Federal Poverty Level, provided, however, that patients who satisfy the FPL threshold but "
+        "have family assets in excess of 600% of the FPL do not qualify for full free care.",
+        # fap-b1189a4600c9f82d (Touro): an asset condition.
+        "Full Free Care: the full amount ... for any uninsured or underinsured patient, or patient "
+        "guarantor, whose gross family income is at or below 250% of the current federal poverty "
+        "level and assets are not available to pay.",
+        # fap-e06f13c6f4405bd3 (431313): assets count at every income.
+        "Patient\u2019s assets will be taken into account for eligibility even if his or her "
+        "income/family income is at or below 400% of the Federal Poverty Guidelines.",
+        # fap-1a5960c80b07ceb1: presumptive criteria, the patient has no assets.
+        "Your household income is at or below 150% of the FPG and you do not have assets.",
+        # fap-111a492d2aab30fc (220035): a hardship declaration.
+        "The patient family must be less than 201% of the FPG, the patient must issue a "
+        "declaration that they are unable to pay the balances, including use of assets.",
+        # fap-bb5e6209bfd8721e (110031): an asset limit in billed charges.
+        "Patients may be eligible for additional charitable allowances based upon household "
+        "income and in certain situations, if qualifying assets do not exceed an amount equal to "
+        "200% of his or her billed charges for services rendered.",
+        # A run-on page: "assets not considered" far from any income band.
+        "assets not considered when you apply " + "x " * 80 + "patients at or below 300% FPL",
+    ],
+)
+def test_assets_left_out_for_an_income_band_needs_an_income_band_exemption(document):
+    from waive.atlas.verify import assets_left_out_for_an_income_band
+
+    quote = "Certain assets will be considered."
+    assert assets_left_out_for_an_income_band(quote, True, document) is False
+
+
+def test_asset_test_leaves_a_medicare_only_asset_test_to_the_owner():
+    # AdventHealth's Medicare-only asset test is a population, not an income band; the 7.9 rule
+    # (_ASSET_PARTIAL "may also be applied") accepts it as true on purpose.
+    assert asset_clause(ADVENT_QUOTE, True, ADVENT, "FL") is None
+
+
+# --- edge wordings: the first skeptic's 61 (synthetic) ----------------------------------------------
+
+ASSET_GENERAL = (
+    "Assets, including checking and savings accounts, are considered when determining eligibility "
+    "for financial assistance."
+)
+# (id, value, quote, document, sheet state, expected)
+# fmt: off
+ASSET_EDGES = [
+    ('A01', False, 'Asset testing is not required for financial assistance for NHSC facilities.', 'Appendix B. 4. NHSC certified Clinics: "Asset testing is not required for financial assistance for NHSC facilities. Patients will not be denied based on ability to qualify for Medicaid"', 'OR', WAIVER),  # ThedaCare baseline
+    ('A02', False, 'Assets are not considered when determining eligibility for financial assistance.', 'Eligibility is based on household income and family size. Assets are not considered when determining eligibility for financial assistance. Patients of our National Health Service Corps (NHSC) approved clinics receive the same sliding fee discount.', 'OR', None),  # hospital-wide sentence, NHSC clinics named in the NEXT sentence
+    ('A03', False, 'does not consider assets when determining eligibility for financial assistance', 'As an approved National Health Service Corps site, Grand County Hospital does not consider assets when determining eligibility for financial assistance for any service it provides.', 'OR', None),  # hospital-wide sentence, the CAH itself is an NHSC site
+    ('A04', False, 'Assets are not considered by Memorial Hospital or its NHSC-approved clinics', 'Assets are not considered by Memorial Hospital or its NHSC-approved clinics when determining eligibility for financial assistance.', 'OR', None),  # hospital and its NHSC clinics alike
+    ('A05', False, 'Assets are not considered for hospital services. || Asset testing is not required at NHSC sites.', 'Assets are not considered for hospital services. The Corps program is separate. Asset testing is not required at NHSC sites.', 'OR', None),  # joined quote: hospital span + NHSC span
+    ('A06', False, 'Asset testing is not required for financial assistance', '4. NHSC certified Clinics: Asset testing is not required for financial assistance for NHSC facilities.', 'OR', WAIVER),  # quote cut before 'for NHSC facilities'
+    ('A07', False, 'Assets are not considered in determining eligibility', 'Assets are not considered in determining eligibility (see Appendix B for the National Health Service Corps sliding fee program).', 'OR', None),  # hospital statement with a parenthetical pointer to the NHSC appendix
+    ('A08', False, 'assets are not considered for patients seen at MSLRP clinic sites', 'For Michigan State Loan Repayment Program (MSLRP) clinics, assets are not considered for patients seen at MSLRP clinic sites.', 'OR', WAIVER),  # MSLRP clinic waiver
+    ('A09', False, 'assets are not considered', 'FINANCIAL ASSISTANCE APPLICATION\nHousehold income\nassets are not considered\nMonthly expenses\nRent\nUtilities\nClinic locations\nFamily Medicine North (NHSC site)\nFamily Medicine South', 'OR', None),  # hospital-wide in a form with no punctuation, NHSC far down the same ru
+    ('B01', True, "A patient's income, certain assets, and expenses will be used in assessing the patient's individual financial situation.", "A patient's income, certain assets, and expenses will be used in assessing the patient's individual financial situation. Also, assets will not be considered for households under 300% of the federal poverty level, except for Medicare patients who do not also have Medicaid insurance.", 'OR', BAND),  # Providence baseline
+    ('B02', True, ASSET_GENERAL, ASSET_GENERAL + ' For patients with household income at or below 400% of the FPL, retirement assets and the primary residence will not be considered.', 'OR', None),  # partial category exemption (retirement, residence) with a band
+    ('B03', True, ASSET_GENERAL, ASSET_GENERAL + ' The first $10,000 of assets will not be counted for households under 250% of the federal poverty level.', 'OR', None),  # dollar floor with a band
+    ('B04', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets up to $25,000 will not be considered for patients with income at or below 300% of the FPL.', 'OR', None),  # dollar floor, assets-first wording
+    ('B05', True, ASSET_GENERAL, ASSET_GENERAL + ' Proof of assets is not required at the time of application, but patients with income above 200% of the FPL must provide bank statements before approval.', 'OR', None),  # documentation timing only
+    ('B06', True, ASSET_GENERAL, ASSET_GENERAL + ' Patients presumed eligible because their income is below 100% of the FPL, as estimated by a third-party scoring tool, will not be required to provide asset documentation.', 'OR', None),  # presumptive path
+    ('B07', True, ASSET_GENERAL, ASSET_GENERAL + ' For facilities located in Washington, assets will not be considered for households under 300% of the federal poverty level.', 'OR', None),  # multi-state system policy, another state's addendum
+    ('B08', True, ASSET_GENERAL, ASSET_GENERAL + ' Patients with income below 138% of the FPL may qualify for Medicaid, for which assets will not be counted.', 'OR', None),  # Medicaid aside
+    ('B09', True, ASSET_GENERAL, ASSET_GENERAL + ' Liquid assets will not be counted for patients with income below 200% of the FPL, provided total household assets do not exceed $100,000.', 'OR', None),  # liquid assets exempt but an overall cap remains
+    ('B10', True, ASSET_GENERAL, ASSET_GENERAL + ' Applicants with income at or below 150% of the FPL are not required to submit asset verification but must list all assets on the application.', 'OR', None),  # verification waived, attestation kept
+    ('B11', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients with income above 400% of the FPL who apply for catastrophic assistance.', 'OR', None),  # exemption above a band the sheet never reaches
+    ('B12', True, ASSET_GENERAL, ASSET_GENERAL + ' Asset information will not be requested again at renewal, and patients with income below 200% of the FPL are renewed automatically.', 'OR', None),  # renewal procedure
+    ('B13', True, ASSET_GENERAL, ASSET_GENERAL + ' Uninsured patients with income above 400% of the FPL receive a 40% self-pay discount, and no asset test is required.', 'OR', None),  # uninsured self-pay discount has no asset test
+    ('B14', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for applicants with income below 200% of the FPL who are enrolled in SNAP or WIC.', 'OR', CONTESTED),  # SNAP/WIC presumptive
+    ('B15', True, ASSET_GENERAL, ASSET_GENERAL + ' Under the Hospital Care Assurance Program (HCAP), assets are not considered for patients with income at or below 100% of the federal poverty level.', 'OR', CONTESTED),  # Ohio HCAP band
+    ('B16', True, ASSET_GENERAL, ASSET_GENERAL + ' There is no asset test for Health Safety Net eligibility for residents with income up to 300% of the FPL.', 'OR', CONTESTED),  # MA Health Safety Net
+    ('B17', True, ASSET_GENERAL, ASSET_GENERAL + ' Patients with income between 201% and 400% of the FPL and assets below the equivalent of 600% of the FPL receive a sliding discount.', 'OR', None),  # asset limit in FPL units (must not fire)
+    ('B18', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets shall not be considered in determining assistance for patients at or below 200% of the federal poverty guidelines.', 'OR', BAND),  # hospital-wide band without scope words (should fire)
+    ('B19', True, ASSET_GENERAL, ASSET_GENERAL + ' Our community health centers use a sliding fee scale. Eligibility for sliding fee discounts for patients at or below 200% of the federal poverty guidelines shall not require asset verification. Health center patients must reapply annually.', 'OR', None),  # AdventHealth-type clinic band, neighbours without the clinic words
+    ('B20', True, ASSET_GENERAL, ASSET_GENERAL + ' Patients with income at or below 133% of the FPL who are pending Medicaid will not be asked to provide asset information until Medicaid is decided.', 'OR', None),  # exemption for presumptive Medicaid-pending, comma joined
+    ('B21', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients at or below 200% of the FPL, except that assets exceeding $250,000 will be reviewed.', 'OR', CONTESTED),  # 'except' clause keeps an asset test inside the band
+    ('R01', False, 'Asset testing is not required for financial assistance for NHSC sites, which include Grand County Hospital and its clinics.', 'Asset testing is not required for financial assistance for NHSC sites, which include Grand County Hospital and its clinics.', 'WA', None),  # CAH that is an NHSC site, named
+    ('R02', False, 'Assets are not considered for the NHSC program or for any other financial assistance under this policy.', 'Assets are not considered for the NHSC program or for any other financial assistance under this policy.', 'WA', None),  # NHSC program and the FAP alike
+    ('R03', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients with income below 200% of the FPL who are Medicare beneficiaries.', 'WA', None),  # Medicare-only exemption after the band
+    ('R04', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for applicants with income below 200% of the FPL for services at Memorial Family Clinic.', 'WA', None),  # named clinic, no scope words
+    ('R05', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients at or below 200% of the FPL who receive care at the Tacoma campus.', 'WA', None),  # one campus of a system policy
+    ('R06', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients at or below 200% of the FPL who are enrolled in SNAP or WIC.', 'WA', None),  # SNAP/WIC enrolment
+    ('R07', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for households under 300% of the FPL; above 300%, the first $5,000 of assets is excluded.', 'WA', BAND),  # band then a different asset rule after a semicolon (should fire)
+    ('R08', True, ASSET_GENERAL, ASSET_GENERAL + ' Proof of assets does not apply to applicants at or below 200% of the FPL; all other applicants with assets over $10,000 do not qualify.', 'PA', BAND),  # IRMC-like with the asset limit after a semicolon (should fire)
+    ('R09', True, ASSET_GENERAL, ASSET_GENERAL + ' As required by Washington law, assets will not be considered for households under 300% of the federal poverty level.', 'WA', BAND),  # same-state law reference (should fire)
+    ('R10', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be used to set a deposit for patients with income below 200% of the FPL.', 'WA', None),  # assets not considered for a deposit only
+    ('R11', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets are not required to be listed on the application for patients at or below 200% of the FPL; Memorial will verify assets through a credit report.', 'WA', None),  # assets not required to be listed, but verified by credit report
+    ('R12', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients with income below 250% of the FPL for dates of service before January 1, 2025.', 'WA', None),  # time-limited (until a date)
+    ('R13', True, ASSET_GENERAL, ASSET_GENERAL + ' No asset test applies to interest-free payment plans for patients with income up to 400% of the FPL.', 'WA', None),  # no asset test for a payment plan
+    ('R14', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets are not counted for children with family income up to 300% of the FPL.', 'WA', None),  # assets not counted for children's coverage
+    ('R15', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for emergency services to patients with income at or below 200% of the FPL.', 'WA', None),  # emergency services only
+    ('T01', True, ASSET_GENERAL, ASSET_GENERAL + ' Sliding Fee Discount Program: assets are not considered for patients with income at or below 200% of the FPL.', 'WA', None),  # exemption in a 'Definitions' entry for a separate program
+    ('T02', True, ASSET_GENERAL, ASSET_GENERAL + '\n\nRURAL HEALTH CLINIC SLIDING FEE\n\nAssets are not considered for patients at or below 200% of the FPL.', 'WA', None),  # heading then exemption (heading names the clinic)
+    ('T03', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients with household income at or below 250% of the federal poverty guidelines.', 'WA', BAND),  # table row 'Assets not considered' under a hospital band (should fire)
+    ('T04', True, ASSET_GENERAL, ASSET_GENERAL + ' Revision history: 2023 - assets will not be considered for households under 300% of the FPL (removed 2025).', 'WA', None),  # prior-year policy text quoted in a revision history
+    ('T05', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients with income below 200% of the FPL and no other insurance.', 'WA', None),  # exemption for patients with income below 200% FPL 'and no other insura
+    ('T06', False, 'assets are not considered for patients seen at MSLRP clinic sites', 'For Michigan State Loan Repayment Program (MSLRP) clinics, assets are not considered for patients seen at MSLRP clinic sites.', 'MI', WAIVER),  # MSLRP clinic waiver
+    ('T07', False, 'Asset testing is not required for financial assistance for NHSC facilities and the hospital.', 'Asset testing is not required for financial assistance for NHSC facilities and the hospital.', 'WI', None),  # NHSC waiver followed by 'and the hospital'
+    ('T08', True, ASSET_GENERAL, 'State law summary. Under this law, assets will not be considered for patients whose income is less than 150% of the FPL.', 'WA', None),  # exemption 'for patients whose income is less than 150% of FPL' in a st
+    ('T09', True, ASSET_GENERAL, ASSET_GENERAL + ' For professional fees billed by Memorial Physician Group, assets will not be considered for patients at or below 200% of the FPL.', 'WA', None),  # separate page for the physician group
+    ('T10', True, ASSET_GENERAL, ASSET_GENERAL + ' Proof of assets does not apply to applicants at or below 200% of the FPL; all other applicants with assets over $10,000 do not qualify.', 'PA', BAND),  # IRMC-like with semicolon (should fire)
+    ('U01', True, ASSET_GENERAL, ASSET_GENERAL + ' Clinics will not perform asset testing on patients with incomes at or below 200% of the FPL.', 'WA', None),  # 'Clinics will not perform asset testing'
+    ('U02', True, ASSET_GENERAL, 'PHYSICIAN GROUP SLIDING FEE. This section applies to professional fees. It is reviewed yearly. Assets will not be considered for patients at or below 200% of the FPL.', 'WA', None),  # heading two sentences up names the physician group
+    ('U03', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets will not be considered for patients at or below 200% of the FPL, except at hospitals outside the Pacific region.', 'WA', None),  # 'except' tail that restricts the exemption to one site
+    ('U04', True, ASSET_GENERAL, ASSET_GENERAL + ' Also, assets will not be considered for households under 300% of the federal poverty level, except for Medicare patients who do not also have Medicaid insurance, as required by CMS for Medicare cost reporting.', 'WA', BAND),  # Providence verbatim (should fire)
+    ('U05', True, ASSET_GENERAL, ASSET_GENERAL + ' Assets shall not be considered in determining assistance for patients at or below 200% of the Federal Poverty Guidelines.', 'WA', BAND),  # BronxCare verbatim (should fire)
+    ('U06', True, ASSET_GENERAL, ASSET_GENERAL + ' TidalHealth will not perform asset testing on patients with based incomes at or below 200% Federal poverty levels when determining eligibility for sliding fee schedule.', 'WA', BAND),  # TidalHealth verbatim (should fire)
+]
+# fmt: on
+ASSET_EDGE = {case[0]: case for case in ASSET_EDGES}
+# The 40 correct fields the first draft of the rule dropped (9 under A, 31 under B). U02 (a
+# heading three sentences above the band) is still dropped: scope set further away than one
+# sentence is not mechanically reachable; it costs a lost asset warning, never a wrong value.
+ASSET_FALSE_REJECTIONS = (
+    "A02 A03 A04 A05 A07 A09 R01 R02 T07 "
+    "B02 B03 B04 B05 B06 B07 B08 B09 B10 B11 B12 B13 B19 R03 R04 R05 R06 R10 R11 R12 R13 R14 R15 "
+    "T01 T04 T05 T08 T09 U01 U02 U03"
+).split()
+ASSET_KNOWN_FALSE_REJECTION = {"U02"}
+# Missed by design: a quote cut before "for NHSC facilities" (A06) and a same-state law lead-in
+# ("As required by Washington law, ...", R09).
+ASSET_BY_DESIGN_MISSES = {"A06", "R09"}
+
+
+def asset_edge(cid):
+    _, value, quote, document, state, _ = ASSET_EDGE[cid]
+    return asset_clause(quote, value, document, state)
+
+
+def test_asset_edge_counts():
+    assert len(ASSET_EDGES) == 61
+    assert len(ASSET_FALSE_REJECTIONS) == 40
+    assert all(ASSET_EDGE[cid][5] is None for cid in ASSET_FALSE_REJECTIONS)
+
+
+@pytest.mark.parametrize(
+    "cid",
+    [
+        pytest.param(
+            cid,
+            marks=pytest.mark.xfail(strict=True, reason="heading beyond one sentence (residual)"),
+        )
+        if cid in ASSET_KNOWN_FALSE_REJECTION
+        else cid
+        for cid in ASSET_FALSE_REJECTIONS
+    ],
+)
+def test_asset_edge_once_wrongly_dropped_is_kept(cid):
+    assert asset_edge(cid) is None
+
+
+@pytest.mark.parametrize(
+    "cid", [c[0] for c in ASSET_EDGES if c[5] is None and c[0] not in ASSET_FALSE_REJECTIONS]
+)
+def test_asset_edge_other_correct_wording_kept(cid):  # B17, B20, T02
+    assert asset_edge(cid) is None
+
+
+@pytest.mark.parametrize(
+    "cid",
+    [c[0] for c in ASSET_EDGES if c[5] in (WAIVER, BAND) and c[0] not in ASSET_BY_DESIGN_MISSES],
+)
+def test_asset_edge_wording_still_dropped(cid):
+    assert asset_edge(cid) == ASSET_EDGE[cid][5]
+
+
+@pytest.mark.parametrize("cid", sorted(ASSET_BY_DESIGN_MISSES))
+def test_asset_edge_wording_missed_by_design(cid):
+    assert asset_edge(cid) is None
+
+
+@pytest.mark.parametrize("cid", [c[0] for c in ASSET_EDGES if c[5] == CONTESTED])
+def test_asset_edge_contested_wording_left_for_the_owner(cid):  # SNAP/WIC, HCAP, MA HSN, except
+    assert asset_edge(cid) is None
+
+
+# --- edge wordings: the second skeptic's (synthetic), after its narrowing and the heading guard ----
+
+# (id, value, quote, document, sheet state, what the skeptic expected)
+# fmt: off
+ASSET_SECOND_EDGES = [
+    ('N01', False, 'Assets are not considered in determining eligibility under this policy. Asset testing is also not required for financial assistance for NHSC facilities.', 'Eligibility. Assets are not considered in determining eligibility under this policy. Asset testing is also not required for financial assistance for NHSC facilities.', 'WI', None),  # one span: hospital-wide sentence, then the NHSC sentence
+    ('N02', False, 'Asset testing is not required for financial assistance for NHSC facilities. || Eligibility is determined by household income and family size only.', 'Eligibility is determined by household income and family size only. Appendix B. Asset testing is not required for financial assistance for NHSC facilities.', 'WI', None),  # joined quote: NHSC waiver || income-only span (no _ASSET_NEGATED words)
+    ('N03', False, 'Assets are not considered in determining eligibility for financial assistance, in keeping with the sliding fee requirements for NHSC sites.', 'Assets are not considered in determining eligibility for financial assistance, in keeping with the sliding fee requirements for NHSC sites.', 'MN', None),  # hospital-wide sentence ending in an NHSC compliance reference
+    ('N04', False, 'For NHSC sites, asset testing is not required.', 'Clinic sliding fee. For NHSC sites, asset testing is not required.', 'WI', WAIVER),  # program-first clinic waiver (positive control)
+    ('N05', False, 'Assets are not required for NHSC sites: Memorial Hospital Family Clinic, Lakeside Clinic.', 'Assets are not required for NHSC sites: Memorial Hospital Family Clinic, Lakeside Clinic.', 'IL', WAIVER),  # clinic waiver whose site list names a 'Hospital' clinic
+    ('N06', True, ASSET_GENERAL, ASSET_GENERAL + ' Physician Practice Sliding Fee Program: o Assets will not be considered for patients at or below 200% of the FPL.', 'WA', None),  # bullet under a program heading in the same sentence
+    ('N07', True, ASSET_GENERAL, ASSET_GENERAL + ' Professional fees - assets will not be considered for patients at or below 200% of the FPL.', 'WA', None),  # dash-labelled row: professional fees only
+    ('N08', True, ASSET_GENERAL, ASSET_GENERAL + ' The following applies to the Community Health Center only: 1. Assets will not be considered for patients at or below 200% of the FPL.', 'WA', None),  # numbered item under 'Community Health Center only:'
+    ('N09', True, ASSET_GENERAL, ASSET_GENERAL + ' Medicaid pending accounts - assets will not be considered for patients at or below 138% of the FPL.', 'WA', None),  # dash-labelled row: Medicaid-pending accounts
+    ('N10', True, ASSET_GENERAL, ASSET_GENERAL + ' Exhibit C: Providence Centralia Hospital. Assets will not be considered for households under 300% of the federal poverty level.', 'WA', None),  # sibling hospital's exhibit heading one sentence up (same state)
+    ('V02a', False, 'Asset testing is not required for financial assistance for NHSC facilities. || The Medical Center does not perform an asset test for any applicant.', 'The Medical Center does not perform an asset test for any applicant. Appendix B. Asset testing is not required for financial assistance for NHSC facilities.', 'WI', None),  # N02 with span 2 'does not perform an asset test'
+    ('V02b', False, 'Asset testing is not required for financial assistance for NHSC facilities. || We do not ask about savings or property.', 'We do not ask about savings or property. Appendix B. Asset testing is not required for financial assistance for NHSC facilities.', 'WI', None),  # N02 with span 2 'We do not ask about savings or property'
+]
+# fmt: on
+# Missed by design: a program-first waiver ("For NHSC sites, asset testing is not required"), as
+# the waiver sentence needs the program after its negation (N04), and a site list naming a
+# "Hospital" clinic (N05). No stored document words a waiver either way.
+ASSET_SECOND_BY_DESIGN_MISSES = {"N04", "N05"}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [c for c in ASSET_SECOND_EDGES if c[0] not in ASSET_SECOND_BY_DESIGN_MISSES],
+    ids=lambda case: case[0],
+)
+def test_asset_second_edge_correct_wording_kept(case):
+    cid, value, quote, document, state, expected = case
+    assert expected is None
+    assert asset_clause(quote, value, document, state) is None
+
+
+@pytest.mark.parametrize(
+    "case",
+    [c for c in ASSET_SECOND_EDGES if c[0] in ASSET_SECOND_BY_DESIGN_MISSES],
+    ids=lambda case: case[0],
+)
+def test_asset_second_edge_wording_missed_by_design(case):
+    cid, value, quote, document, state, expected = case
+    assert expected == WAIVER
+    assert asset_clause(quote, value, document, state) is None
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Exhibit C: Providence Centralia Hospital.",
+        "Addendum for the Centralia campus.",
+        "See Appendix D.",
+        "Attachment 2.",
+        "This exhibit applies to Swedish Edmonds only.",
+        "The following applies only to the physician group.",
+        "These rules apply to professional fees.",
+    ],
+)
+def test_assets_left_out_for_an_income_band_skips_a_band_under_a_scope_heading(heading):
+    band = " Assets will not be considered for households under 300% of the federal poverty level."
+    assert asset_clause(ASSET_GENERAL, True, ASSET_GENERAL + " " + heading + band, "WA") is None
+    # The guard reads the sentence before only, and "only" alone is no heading.
+    assert (
+        asset_clause(ASSET_GENERAL, True, heading + " It is reviewed yearly." + band, "WA") == BAND
+    )
+    assert asset_clause(ASSET_GENERAL, True, "Only one form is needed." + band, "WA") == BAND
+
+
+# The review of 7.20.2 (synthetic wordings, verbatim): correct fields the reference still dropped.
+# A hospital named in another sentence of the waiver quote (K01); the NHSC sites joined to the
+# hospital's own by and/or/including (K06-K08); a band under a heading that a bullet split off into
+# the sentence before (K16, K21, K22, K34).
+# (id, value, quote, document, sheet state)
+# fmt: off
+ASSET_REVIEW_KEPT = [
+    ('K01', False, 'Grand County Hospital is a National Health Service Corps site. Asset testing is not required for financial assistance at NHSC sites.', 'Grand County Hospital is a National Health Service Corps site. Asset testing is not required for financial assistance at NHSC sites.', 'CO'),  # hospital is itself an NHSC site, named in the quote's other sentence
+    ('K06', False, 'Asset testing is not required for any patient including those seen at NHSC sites.', 'Asset testing is not required for any patient including those seen at NHSC sites.', 'WI'),  # hospital-wide, NHSC sites named as included (no comma)
+    ('K07', False, 'Assets are not considered for financial assistance at all of our locations and at NHSC sites.', 'Assets are not considered for financial assistance at all of our locations and at NHSC sites.', 'WI'),  # hospital-wide, all locations and NHSC sites
+    ('K08', False, 'Assets are not considered for financial assistance at the main campus or for NHSC sites.', 'Assets are not considered for financial assistance at the main campus or for NHSC sites.', 'WI'),  # hospital-wide, main campus or NHSC sites
+    ('K16', True, ASSET_GENERAL, ASSET_GENERAL + ' Medicaid Pending Accounts: \u2022 Assets will not be considered for patients at or below 138% of the FPL.', 'WA'),  # Medicaid-pending exemption, heading then a bullet
+    ('K21', True, ASSET_GENERAL, ASSET_GENERAL + ' Physician Practice Sliding Fee Program: \u2022 Assets will not be considered for patients at or below 200% of the FPL.', 'WA'),  # program heading then a bullet: \u2022
+    ('K22', True, ASSET_GENERAL, ASSET_GENERAL + ' Physician Practice Sliding Fee Program: \u25aa Assets will not be considered for patients at or below 200% of the FPL.', 'WA'),  # program heading then a bullet: \u25aa
+    ('K34', True, ASSET_GENERAL, ASSET_GENERAL + ' Emergency Department Visits: \u2022 Assets will not be considered for patients at or below 200% of the FPL.', 'WA'),  # emergency department heading then a bullet
+]
+# The controls: a clinic waiver over a bullet list, and a hospital-wide band as a bullet.
+ASSET_REVIEW_DROPPED = [
+    ('K10', False, 'Asset testing is not required for financial assistance at NHSC sites \u2022 Family Clinic North \u2022 Family Clinic South', 'Asset testing is not required for financial assistance at NHSC sites \u2022 Family Clinic North \u2022 Family Clinic South', 'WI', WAIVER),  # true clinic waiver with bullets (control: should drop)
+    ('K26', True, ASSET_GENERAL, ASSET_GENERAL + ' \u2022 Assets will not be considered for households under 300% of the federal poverty level.', 'WA', BAND),  # hospital-wide band as a \u2022 bullet (control: should drop)
+]
+# fmt: on
+
+
+@pytest.mark.parametrize("case", ASSET_REVIEW_KEPT, ids=lambda case: case[0])
+def test_asset_review_correct_wording_kept(case):
+    cid, value, quote, document, state = case
+    assert asset_clause(quote, value, document, state) is None
+
+
+@pytest.mark.parametrize("case", ASSET_REVIEW_DROPPED, ids=lambda case: case[0])
+def test_asset_review_control_still_dropped(case):
+    cid, value, quote, document, state, expected = case
+    assert asset_clause(quote, value, document, state) == expected
+
+
+@pytest.mark.parametrize(
+    ("heading", "percent"),
+    [("Physician Practice Sliding Fee Program:", 200), ("Medicaid Pending Accounts:", 138)],
+)
+def test_asset_band_quoted_without_its_heading_is_kept(heading, percent):
+    # K21 and K16 quoted from the band on (final review of 7.20, I1): the quote alone has no
+    # sentence before the band, so only the cited document shows the heading it sits under.
+    quote = (
+        f"Assets will not be considered for patients at or below {percent}% of the FPL. "
+        "Assets are considered for all other services."
+    )
+    document = f"{ASSET_GENERAL} {heading} \u2022 {quote}"
+    assert asset_clause(quote, True, document, "WA") is None
+    sheet = with_bool("eligibility.asset_test", True, quote)
+    assert verify_sheet(sheet, {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + "\n" + document}).ok
+
+
+@pytest.mark.xfail(strict=True, reason="an NHSC-site hospital the waiver does not name (residual)")
+def test_asset_waiver_for_clinics_only_keeps_an_unnamed_nhsc_site_hospital():
+    # K02, the accepted risk of rule.md ("risks (revised)"): a critical access hospital that is
+    # itself an NHSC site, quoted as "... not required ... for NHSC sites" without naming the
+    # hospital, still loses a possibly correct false. That costs a field, never a wrong value.
+    quote = "As an approved NHSC site, asset testing is not required for financial assistance at NHSC sites."
+    assert asset_clause(quote, False, quote, "CO") is None
+
+
+# --- every sheet the diagnosis hit (latest versions), from the stored atlas ------------------------
+
+# billing-d9d2531eac55d004, Adena Pike (361334): the same waiver, in its NHSC section.
+ADENA_NHSC = (
+    "5. Financial Application will be marked as NHSC and separate approval letter "
+    "will be awarded. 6. Patients may attest to income, but must supply to proof of "
+    'income to be awarded adjustment. NHSC certified Clinics: "Asset testing is not '
+    "required for financial assistance for NHSC facilities. Patients will not be "
+    "denied based on ability to qualify for or participation in government programs "
+    'such as Medicaid"'
+)
+# 140011 Herrin Hospital: the stored quote, whole.
+SIH_STORED_QUOTE = (
+    "*Assets are not required for National Health Services Corps (NHSC) Location at "
+    "SIH Primary Care Harrisburg, Eldorado Primary Care, HMC Marion Clinic, Logan "
+    "Primary Care-West Frankfort, Benton Community Healthcare, Logan Primary "
+    "Care-Herrin, Center for Medical Arts, Anna Primary Care, Medical Arts "
+    "Clinic-Murphysboro, West Frankfort Family Medicine"
+)
+# 500002 Providence St. Mary (held): two sentences of the same paragraph.
+PROVIDENCE_HELD_QUOTE = (
+    "Individual Financial Situation: A patient\u2019s income, certain assets, and "
+    "expenses will be used in assessing the \npatient\u2019s individual financial "
+    "situation. Additionally, Providence will consider and collect information "
+    "related to assets \nas required by the Centers for Medicare and Medicaid "
+    "Services (CMS) for Medicare cost reporting, which applies to \nMedicare patients "
+    "who do not also have Medicaid insurance."
+)
+# fap-079f65bd92fff9d1, cited by Iredell (340039): IRMC's application, the band after the list
+# marks "4 o".
+IREDELL_IRMC_FORM = (
+    "\u25aa Payments from personal insurance policies that provide additional income or "
+    "payment \nto defray medical related incident costs. \n\u25aa Current Photo ID "
+    "(Driver\u2019s license, State issued ID, Work Visa)\n\n4 \no Proof of Assets does not "
+    "apply to applicants at or below 200% of the current Federal Poverty \nLevel. \no "
+    "Proof of Assets: **(Balance over $10,000/person or $15,000/couple not qualified "
+    "for Financial \nAssistance."
+)
+# 340039's stored quote: the asset limit two marks below the band.
+IREDELL_QUOTE = (
+    "Proof of Assets: **(Balance over $10,000/person or $15,000/couple not qualified "
+    "for Financial Assistance."
+)
+# fap-4cddbe3bffcdf9ea, cited by Mercy Buffalo (330279): CATHOLIC_LI's paragraph with its U+F0B7
+# bullets.
+CATHOLIC_HEALTH = (
+    "Assets, subject to the exclusions listed below, may be considered for "
+    "individuals with income greater than or equal to the federal poverty level to "
+    "'upgrade' the amount owed, up to the maximum payment amount, but not to deny "
+    "financial assistance. Therefore, Catholic Health will convert available assets "
+    "to income for comparison to poverty guidelines, on a dollar for dollar basis; "
+    "however, it will exclude from consideration the following assets in considering "
+    "whether the patient meets the financial assistance criteria: \uf0b7 Savings accounts "
+    "and other liquid assets with balances of less than six months of income \uf0b7 "
+    "Assets held in a tax-deferred or comparable retirement savings account \uf0b7 "
+    "College savings accounts \uf0b7 All personal property, including but not limited to, "
+    "household goods, wedding/engagement rings and medical equipment \uf0b7 Available "
+    "business equity below $50,000 \uf0b7 Automobiles used regularly by a patient or "
+    "immediate family members \uf0b7 Other assets at Catholic Health\u2019s discretion that is "
+    "believed to be in the patient\u2019s best interest to exempt For those individuals "
+    "where income is greater than 150% of the FPL, liquid assets will not be "
+    "considered when determining eligibility for financial assistance. c. Deposits"
+)
+ASSET_ATLAS_HITS = {
+    # clause A: ThedaCare x7, Adena Pike, SIH Herrin (the quote is read alone)
+    **{
+        ccn: (THEDACARE_QUOTE, False, THEDACARE_APPENDIX_B, "WI", WAIVER)
+        for ccn in "521326 521303 521355 520045 520160 521334 521346".split()
+    },
+    "361334": (THEDACARE_QUOTE, False, ADENA_NHSC, "OH", WAIVER),
+    "140011": (SIH_STORED_QUOTE, False, SIH_STORED_QUOTE, "IL", WAIVER),
+    # clause B: Providence WA x2, IRMC, Gundersen Boscobel, Iredell (IRMC's application)
+    "500077": (PROVIDENCE_QUOTE, True, PROVIDENCE_WA, "WA", BAND),
+    "500002": (PROVIDENCE_HELD_QUOTE, True, PROVIDENCE_WA, "WA", BAND),
+    "390173": (IRMC_QUOTE, True, IRMC_QUOTE, "PA", BAND),
+    "521344": (GUNDERSEN_QUOTE, True, GUNDERSEN_QUOTE, "WI", BAND),
+    "340039": (IREDELL_QUOTE, True, IREDELL_IRMC_FORM, "NC", BAND),
+    # not hit: New York Catholic Health, an above-150% liquid-only exemption (the owner's call)
+    "330141": (CATHOLIC_LI_QUOTE, True, CATHOLIC_LI, "NY", None),
+    "330279": (CATHOLIC_QUOTE, True, CATHOLIC_HEALTH, "NY", None),
+}
+
+
+@pytest.mark.parametrize("ccn", sorted(ASSET_ATLAS_HITS))
+def test_asset_test_problem_on_every_sheet_the_diagnosis_hit(ccn):
+    quote, value, document, state, expected = ASSET_ATLAS_HITS[ccn]
+    assert asset_clause(quote, value, document, state) == expected
+
+
+def test_verify_sheet_drops_only_thedacares_asset_test():  # 521326
+    from waive.atlas.verify import ASSET_CLINIC_WAIVER_REASON
+
+    sheet = with_bool("eligibility.asset_test", False, THEDACARE_QUOTE)
+    report = verify_sheet(sheet, {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + THEDACARE_APPENDIX_B})
+    assert report.rejected == [("eligibility.asset_test", ASSET_CLINIC_WAIVER_REASON)]
+    assert verdict("eligibility.asset_test", False, THEDACARE_QUOTE) == ASSET_CLINIC_WAIVER_REASON
+
+
+def test_verify_sheet_drops_only_providences_asset_test():  # 500077
+    from waive.atlas.verify import ASSET_INCOME_BAND_REASON
+
+    sheet = with_bool("eligibility.asset_test", True, PROVIDENCE_QUOTE)
+    report = verify_sheet(sheet, {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + PROVIDENCE_WA})
+    assert report.rejected == [("eligibility.asset_test", ASSET_INCOME_BAND_REASON)]
+    # Without the band sentence the same field passes: the quote alone says assets are used.
+    assert verify_sheet(sheet, {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + PROVIDENCE_MT}).ok
 
 
 WAUCHULA_TABLE = (
@@ -2814,6 +3955,1257 @@ def test_tiers_split_by_service(quote, expected):
     assert tiers_split_by_service(quote) is expected
 
 
+# --- a discount table with a column for each size of bill (audit 2, table structure) -------------
+# Columbus Community Hospital (521338, WI) published 70/60/57/57, the "$ 1 - 1000" column of a
+# table whose discount depends on both the income band and the size of the bill. Henry Mayo
+# Newhall's grid (050624) stays the owner's call from 7.17, and Madison Valley's horizontal scale
+# (271329) goes to the upheld findings: neither of their rules is ported. Passages of stored
+# documents are copied from the atlas by a script, characters outside ASCII as escapes.
+
+# fap-28b5f633119f7434: Prairie Ridge Health's Community Care Program, cited by Columbus
+# Community Hospital (521338), around item 4's sliding scale.
+PRAIRIE_RIDGE_POLICY = (
+    "3. Patients whose family income exceeds 400% of the FPL may be eligible to receive \n"
+    "discounted rates on a case-by-case basis based on their specific circumstances, such as\n"
+    "\n"
+    "Community Care Program - Page 6 of 8 \n"
+    " \n"
+    "catastrophic illness or medical indigence, at the discretion of PRH; however the \n"
+    "discounted rates shall not be greater than the amounts generally billed to (received by \n"
+    "PRH for) patients covered by Medicare, Medicaid and all private health insurers. \n"
+    "4. The sliding scale used, and the discount percentages, is as follows: \n"
+    " \n"
+    "Income as Discount Discount Discount Discount \n"
+    "Percent of Federal   Amount Over Amount Over Amount Over \n"
+    "Poverty Guidelines $ 1 \u2013 1000 $ 1001 \u2013 3500 $ 3501 \u2013 10,000 $ 10,000+ \n"
+    "400% or greater 0% 0% 0% 0% \n"
+    "351% - 400% 57% 57% 65% 100% \n"
+    "301% - 350% 57% 60% 80% 100% \n"
+    "251% - 300% 60% 70% 90% 100% \n"
+    "201% - 250% 70% 85% 95% 100% \n"
+    "200% or Less 100% 100% 100% 100% \n"
+    " \n"
+    "Communication of the Community Care Program to Patients and Within the Community  "
+)
+
+# fap-2fee6b2401ab6f51: Madison Valley Medical Center's (271329) policy, around its scale.
+MADISON_VALLEY_POLICY = (
+    "FPG income level. FPG guidelines are updated in February of each year.\n"
+    "\n"
+    "Eligibility for financial assistance is determined by the most recently published Federal Poverty \n"
+    "Guidelines (FPG). 2023 FPG are listed below. \n"
+    " \n"
+    "Discount Amount 100% 90% 80% 70%  60% 50% 40% 30% 20% \n"
+    " % of FPG 100% 115% 125% 135% 138% 150% 175% 185% 200% 250% \n"
+    "Family Size           \n"
+    "1  14,580   16,767   18,225   19,683   20,120   21,870   25,515   26,973   29,160   36,450  "
+)
+
+# fap-72005f2f88880818: Henry Mayo Newhall's (050624) policy, around Appendix C's grid.
+HENRY_MAYO_POLICY = (
+    "APPENDIX C \n"
+    "\n"
+    "SLIDING SCALE FINANCIAL ASSISTANCE \n"
+    "\n"
+    "Income / Net Asset \n"
+    "\n"
+    "Levels Discount from Total Charges \n"
+    "\n"
+    "<\n"
+    "\n"
+    "$1,000 \n"
+    "\n"
+    "$1,000 -\n"
+    "\n"
+    "$2,500 \n"
+    "\n"
+    "$2,501 -\n"
+    "\n"
+    "$5,000 \n"
+    "\n"
+    "$5,001 -\n"
+    "\n"
+    "$10,000 \n"
+    "\n"
+    "$10,001 -\n"
+    "\n"
+    "$25,000 \n"
+    "\n"
+    "$25,001 -\n"
+    "\n"
+    "$50,000 \n"
+    "\n"
+    "$50,001 -\n"
+    "\n"
+    "$100,000 >$100,000 \n"
+    "\n"
+    "0 - 200% FPL Net assets: \n"
+    "\n"
+    "<$100,000 \n"
+    "\n"
+    "$100,000 -$150,000 \n"
+    "\n"
+    "$150,001 - 250,000 \n"
+    "\n"
+    "100% 100% 100% 100% 100% 100% 100% 100% \n"
+    "\n"
+    "85% 85% 85% 85% 100% 100% 100% 100% \n"
+    "\n"
+    "75% 75% 75% 75% 75% 100% 100% 100% \n"
+    "\n"
+    "201 - 400% FPL Net \n"
+    "\n"
+    "assets: \n"
+    "\n"
+    "<$100,000 \n"
+    "\n"
+    "$100,000 -$150,000 \n"
+    "\n"
+    "$150,001 - 250,000 \n"
+    "\n"
+    "75% 75% 75% 100% 100% 100% 100% 100% \n"
+    "\n"
+    "75% 75% 75% 75% 75% 75% 75% 75% \n"
+    "\n"
+    "50% 50% 50% 50% 50% 50% 50% 50% \n"
+    "\n"
+    "NOTE: The AGB is the maximum amount that can be collected from patients that qualify for financial "
+)
+
+# fap-939ee2e8cfd7d868: Cameron Regional Medical Center's (260057) policy, around its table.
+CAMERON_POLICY = (
+    "ineligible for any discount. \n"
+    " \n"
+    "3. Available Discounts.  Using the information provided by the individual as well as \n"
+    "information obtained from a credit reporting agency (if available), the Patient \n"
+    "Accounts Department shall make an initial determination of  the percentage \n"
+    "discount available on the balance owing by the individual ( the amount the \n"
+    "individual is actual responsible for paying, i.e., self-pay, co-insurance, deductible) \n"
+    "based on the following chart: \n"
+    "Available Discount \n"
+    "Income Level Account Balance \n"
+    "    0 \u2013 100% of FPL <$1,000 $1,001 - $2,500 $2,501 - $5,000 $5,001-$10,000 $10,001 - $25,000 $25,001 - $50,000  >$50,000 \n"
+    "101 \u2013 150% of FPL 60% 65% 70% 75% 80% 85% 90% \n"
+    "151 \u2013 200% of FPL 50% 55% 60% 65% 70% 75% 80% \n"
+    "201 \u2013 250% of FPL 40% 45% 50% 55% 60% 65% 70% \n"
+    "251 \u2013 300% of FPL 30% 35% 40% 45% 50% 55% 60% \n"
+    " \n"
+    "The Administrator/CEO may approve a higher percentage discount for an \n"
+    "individual based on documentation of individual or family net worth ( e.g., "
+)
+
+# fap-c373295e7f0050d0: Tomah Health's (521320) policy, around its table.
+TOMAH_POLICY = (
+    "10 $63,480.00  $63,480.00  $126,960.00  $190,440.00  $253,920.00  \n"
+    "**FOR FAMILIES OVER 10 MEMBERS, ADD $5,380.00 FOR EACH ADDITIONAL MEMBER** \n"
+    " \n"
+    "Table II  Income Level \n"
+    " \n"
+    "Income Level Under \n"
+    "$1,000 \n"
+    "$1,000 - $2,500 $2,500 - $5,000 $5,000 - \n"
+    "$10,000 \n"
+    "Over $10,000 \n"
+    "      \n"
+    "0 \u2013 100% of FPL 100% 100% 100% 100% 100% \n"
+    "101% to 200% of FPL 40% 50% 60% 70% 80% \n"
+    "201% to 300% of FPL 42% 42% 42% 50% 60% \n"
+    "301% to 400% of FPL 42% 42% 42% 42% 42%\n"
+    "\n"
+    "Tomah Health will make a determination of whether Financial Assistance will be awarded with 10 "
+)
+
+# fap-b95c0699bae1032f: MedStar Health's policy (MedStar Franklin Square, 210015), around its table.
+MEDSTAR_FRANKLIN_SQUARE_POLICY = (
+    "District of Columbia, and northern Virginia residents, regardless of immigration  status.. \n"
+    " \n"
+    "5.2 Basis for Calculating Amounts Charged to Patients: Free Care or Reduced -Cost Care Sliding Scale Levels: \n"
+    " \n"
+    " Financial Assistance Level \n"
+    "Free / Reduced-Cost Care \n"
+    " \n"
+    "Adjusted Percentage of \n"
+    "Poverty Level \n"
+    " \n"
+    "HSCRC-Regulated \n"
+    "Services \n"
+    "Washington Hospitals, \n"
+    "Hospital-Based Physician \n"
+    "Practices, and non-HSCRC \n"
+    "Regulated Services \n"
+    "0% to 200% 100% 100% \n"
+    "201% to 250% 75% % 80% \n"
+    "251% to 300% 60% 60% \n"
+    "301% to 350%  40% \n"
+    "351% to 400%  20% \n"
+    "   \n"
+    " \n"
+    "5.3 MedStar Health Hospitals and Hospital-Based Physician Practices will comply with IRS 501(r) "
+)
+
+# web-2f59dd85b236789e: Mercy's financial-assistance page (Mercy Hospital Kingfisher, 371313).
+MERCY_KINGFISHER_PAGE = (
+    "Family Size\n"
+    "1\n"
+    "2\n"
+    "3\n"
+    "4\n"
+    "5\n"
+    "6\n"
+    "7\n"
+    "8\n"
+    "9\n"
+    "10\n"
+    "Level\n"
+    "% of Poverty Level\n"
+    "Hospital Discount\n"
+    "Physician Discount\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "Range\n"
+    "I\n"
+    "0 - 200%\n"
+    "100%\n"
+    "100%\n"
+    "$0 - $31,920\n"
+    "$0 - $43,280\n"
+    "$0- $54,640\n"
+    "$0 - $66,000\n"
+    "$0 - $77,360\n"
+    "$0 - $88,720\n"
+    "$0 - $100,080\n"
+    "$0 - $111,440\n"
+    "$0 - $122,800\n"
+    "$0 - $134,160\n"
+    "II\n"
+    "201% - 300%\n"
+    "80%\n"
+    "70%\n"
+    "$31,921-$47,880\n"
+    "$43,281-$64,920\n"
+    "$54,641- $81,960\n"
+    "$66,001-$99,000\n"
+    "$77,361-$116,040\n"
+    "$88,721-$133,080\n"
+    "$100,081-$150,120\n"
+    "$111,441-$167,160\n"
+    "$122,801-$184,200\n"
+    "$134,161-$201,240\n"
+    "For family units with more than 10 persons, add $5,680 to household income range for each additional person. *Effective 02.01.2026"
+)
+
+# fap-5a96573db187a58f: Madelia Health's (241323) policy, around its sliding fee schedule.
+MADELIA_POLICY = (
+    "Services (HHS). Eligibility determinations shall be based on the guidelines in effect on the date a \n"
+    "completed Financial Assistance application is received unless otherwise required by applicable \n"
+    "law. \n"
+    " \n"
+    "Sliding Fee Discount Schedule \n"
+    "Household Income \n"
+    "(% of Federal \n"
+    "Poverty Guidelines) \n"
+    "Financial Assistance Patient Responsibility \n"
+    "Up to 200% FPG 100% Discount 0% \n"
+    "201%\u2013250% FPG 80% Discount 20% \n"
+    "251%\u2013300% FPG 60% Discount 40% \n"
+    "301%\u2013350% FPG 40% Discount 60% \n"
+    "351%\u2013400% FPG 20% Discount 80% \n"
+    "Above 400% FPG Case-by-Case Financial Hardship Review Determined by Review\n"
+    "\n"
+    "Attachment B: Providers That Operate Within Madelia Health "
+)
+
+# Columbus Community Hospital (521338, WI), stored quote (v2, published), fap-28b5f633119f7434.
+PRAIRIE_RIDGE_TABLE = (
+    "Income as Discount Discount Discount Discount \nPercent of Federal   Amount Over Amount Over "
+    "Amount Over \nPoverty Guidelines $ 1 \u2013 1000 $ 1001 \u2013 3500 $ 3501 \u2013 10,000 $ 10,000+ \n"
+    "400% or greater 0% 0% 0% 0% \n351% - 400% 57% 57% 65% 100% \n301% - 350% 57% 60% 80% 100% \n"
+    "251% - 300% 60% 70% 90% 100% \n201% - 250% 70% 85% 95% 100% \n200% or Less 100% 100% 100% 100%"
+)
+PRAIRIE_RIDGE_BANDS = [
+    ("200", "250", 70),
+    ("250", "300", 60),
+    ("300", "350", 57),
+    ("350", "400", 57),
+]
+# Madison Valley Medical Center (271329, MT), stored quote, source fap-2fee6b2401ab6f51.
+MADISON_VALLEY_ROWS = (
+    "Discount Amount\n100% 90% 80% 70%  60% 50% 40% 30% 20%\n % of FPG\n"
+    "100% 115% 125% 135% 138% 150% 175% 185% 200% 250%"
+)
+# Henry Mayo Newhall (050624, CA), stored quote (v1-v3), fap-72005f2f88880818.
+HENRY_MAYO_GRID = (
+    "0 - 200% FPL Net assets: \n<$100,000\n$100,000 -$150,000\n$150,001 - 250,000\n"
+    "100% 100% 100% 100% 100% 100% 100% 100%\n85% 85% 85% 85% 100% 100% 100% 100%\n"
+    "75% 75% 75% 75% 75% 100% 100% 100%\n\n201 - 400% FPL Net \nassets: \n<$100,000\n"
+    "$100,000 -$150,000\n$150,001 - 250,000\n75% 75% 75% 100% 100% 100% 100% 100%\n"
+    "75% 75% 75% 75% 75% 75% 75% 75%\n50% 50% 50% 50% 50% 50% 50% 50%"
+)
+
+
+def balance_tiers(*bands):
+    return tiers_of(bands)
+
+
+def test_balance_tables_flagged_quotes_are_in_their_documents():
+    assert quote_found(PRAIRIE_RIDGE_TABLE, PRAIRIE_RIDGE_POLICY)
+    assert quote_found(MADISON_VALLEY_ROWS, MADISON_VALLEY_POLICY)
+    assert quote_found(HENRY_MAYO_GRID, HENRY_MAYO_POLICY)
+
+
+def test_balance_columns_reason_fits_the_notes_and_holds_the_sheet():
+    from waive.atlas.verify import BALANCE_COLUMNS_REASON, HOLDING_REASONS
+    from waive.cli import NOTES_CHARS
+
+    assert BALANCE_COLUMNS_REASON == (
+        "the table gives each income band a different discount for each size of bill"
+    )
+    assert len(BALANCE_COLUMNS_REASON) < 100
+    assert len(f"eligibility.discount_tiers: {BALANCE_COLUMNS_REASON}") <= NOTES_CHARS
+    # Without its tiers 521338 would publish "free care to 200%" alone and tell a family of 4 at
+    # $90,000 it is not eligible, where the table gives it 60-100%: the patient-share precedent.
+    assert BALANCE_COLUMNS_REASON in HOLDING_REASONS
+
+
+def test_balance_tables_port_neither_the_grid_nor_the_misaligned_rows():
+    from waive.atlas import verify
+
+    # The grid rule (Henry Mayo, 050624) stays the owner's call, and the misaligned-rows rule
+    # (Madison Valley, 271329) was judged unsafe: a merged cell reads exactly like its error.
+    assert not hasattr(verify, "tiers_split_by_balance_grid")
+    assert not hasattr(verify, "horizontal_rows_misaligned")
+    assert not hasattr(verify, "MISALIGNED_ROWS_REASON")
+
+
+def test_balance_tables_leave_madison_valley_to_the_upheld_findings():
+    # 271329 is a re-cite of its packet (fap-3a2aa9c4bdd7e054), not a rule: this rule reads no
+    # horizontal rows, so neither the stored left pairing nor the auditors' reading fires.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    stored = balance_tiers(
+        ("100", "115", 90), ("115", "125", 80), ("125", "135", 70), ("135", "138", 60),
+        ("138", "150", 50), ("150", "175", 40), ("175", "185", 30), ("185", "200", 20),
+        ("200", "250", 20),
+    )  # fmt: skip
+    auditors = balance_tiers(
+        ("100", "115", 90), ("115", "125", 80), ("125", "135", 70), ("138", "150", 60),
+        ("150", "175", 50), ("175", "185", 40), ("185", "200", 30), ("200", "250", 20),
+    )  # fmt: skip
+    assert not tiers_split_by_balance(MADISON_VALLEY_ROWS, stored, MADISON_VALLEY_POLICY)
+    assert not tiers_split_by_balance(MADISON_VALLEY_ROWS, auditors, MADISON_VALLEY_POLICY)
+
+
+def test_balance_tables_reject_prairie_ridges_first_column():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    tiers = balance_tiers(*PRAIRIE_RIDGE_BANDS)
+    assert tiers_split_by_balance(PRAIRIE_RIDGE_TABLE, tiers)
+    assert tiers_split_by_balance(PRAIRIE_RIDGE_TABLE, tiers, PRAIRIE_RIDGE_POLICY)
+
+
+def test_balance_tables_read_prairie_ridges_structure():
+    from waive.atlas.verify import dollar_columns, row_cells
+
+    text = normalize(PRAIRIE_RIDGE_TABLE)
+    tiers = balance_tiers(*PRAIRIE_RIDGE_BANDS)
+    assert dollar_columns(text) == 4
+    assert row_cells(text, tiers[0]) == [Decimal(n) for n in (70, 85, 95, 100)]
+    assert row_cells(text, tiers[3]) == [Decimal(n) for n in (57, 57, 65, 100)]
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        (70, 60, 57, 57),  # $ 1 - 1000 (stored)
+        (85, 70, 60, 57),  # $ 1001 - 3500
+        (95, 90, 80, 65),  # $ 3501 - 10,000
+    ],
+)
+def test_balance_tables_reject_any_one_column_of_prairie_ridge(column):
+    # One percentage per band holds one column only, whichever it is. (The "$ 10,000+" column is
+    # 100% in every band, which the schema cannot store as tiers: discount_percent is at most 99.)
+    from waive.atlas.verify import tiers_split_by_balance
+
+    bands = (("200", "250"), ("250", "300"), ("300", "350"), ("350", "400"))
+    tiers = balance_tiers(*[(low, high, d) for (low, high), d in zip(bands, column, strict=True)])
+    assert tiers_split_by_balance(PRAIRIE_RIDGE_TABLE, tiers)
+
+
+def test_balance_tables_quote_of_the_rows_only_reads_the_header_from_the_document():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    rows = "351% - 400% 57% 57% 65% 100% \n301% - 350% 57% 60% 80% 100%"
+    tiers = balance_tiers(("300", "350", 57), ("350", "400", 57))
+    assert not tiers_split_by_balance(rows, tiers)
+    # The rows follow "400% or greater 0% 0% 0% 0%", not the header, so the look-back finds none
+    # (accepted miss: a quote of the rows alone that starts below the table's first row).
+    assert not tiers_split_by_balance(rows, tiers, PRAIRIE_RIDGE_POLICY)
+    whole = "Poverty Guidelines $ 1 \u2013 1000 $ 1001 \u2013 3500 $ 3501 \u2013 10,000 $ 10,000+ \n400% or greater"
+    assert tiers_split_by_balance(whole + " 0% 0% 0% 0% \n" + rows, tiers, PRAIRIE_RIDGE_POLICY)
+
+
+def test_balance_tables_prairie_ridge_draft_of_joined_rows_is_an_accepted_miss():
+    # 521338 v1 (draft, superseded by v2), stored quote: three rows joined from spans.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = "201% - 250% 70% 85% 95% 100% || 251% - 300% 60% 70% 90% 100% || 301% - 350% 57% 60% 80% 100%"
+    tiers = balance_tiers(*PRAIRIE_RIDGE_BANDS)
+    assert not tiers_split_by_balance(quote, tiers, PRAIRIE_RIDGE_POLICY)
+
+
+def test_balance_tables_reject_camerons_draft_first_column():
+    # Cameron Regional (260057, MO) v1 draft, stored quote: the rows only; the header
+    # "Account Balance <$1,000 ... >$50,000" is in the document right before the quote.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "101 \u2013 150% of FPL 60% 65% 70% 75% 80% 85% 90% 151 \u2013 200% of FPL 50% 55% 60% 65% 70% 75% "
+        "80% 201 \u2013 250% of FPL 40% 45% 50% 55% 60% 65% 70% 251 \u2013 300% of FPL 30% 35% 40% 45% 50% "
+        "55% 60%"
+    )
+    tiers = balance_tiers(
+        ("100", "150", 60), ("150", "200", 50), ("200", "250", 40), ("250", "300", 30)
+    )
+    assert quote_found(quote, CAMERON_POLICY)
+    assert not tiers_split_by_balance(quote, tiers)
+    assert tiers_split_by_balance(quote, tiers, CAMERON_POLICY)
+
+
+def test_balance_tables_not_yet_quoted_by_a_sheet():
+    # Cameron Regional (260057, MO) and Tomah Health (521320, WI) store no tiers today; a
+    # rebuild that stores one column of either table is caught.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    cameron = (
+        "Available Discount \nIncome Level Account Balance \n    0 \u2013 100% of FPL <$1,000 $1,001 - "
+        "$2,500 $2,501 - $5,000 $5,001-$10,000 $10,001 - $25,000 $25,001 - $50,000  >$50,000 \n"
+        "101 \u2013 150% of FPL 60% 65% 70% 75% 80% 85% 90% \n151 \u2013 200% of FPL 50% 55% 60% 65% 70% 75% 80%"
+    )
+    assert quote_found(cameron, CAMERON_POLICY)
+    assert tiers_split_by_balance(cameron, balance_tiers(("100", "150", 60), ("150", "200", 50)))
+    tomah = (
+        "Income Level Under \n$1,000 \n$1,000 - $2,500 $2,500 - $5,000 $5,000 - \n$10,000 \nOver $10,000 \n"
+        "      \n0 \u2013 100% of FPL 100% 100% 100% 100% 100% \n101% to 200% of FPL 40% 50% 60% 70% 80% \n"
+        "201% to 300% of FPL 42% 42% 42% 50% 60% \n301% to 400% of FPL 42% 42% 42% 42% 42%"
+    )
+    assert quote_found(tomah, TOMAH_POLICY)
+    assert tiers_split_by_balance(
+        tomah, balance_tiers(("100", "200", 40), ("200", "300", 42), ("300", "400", 42))
+    )
+
+
+# Tomah's 301-400% row is 42% whatever the bill: a tier for that band alone is right.
+TOMAH_AGREEING_ROW = (
+    "Income Level Under $1,000 $1,000 - $2,500 $2,500 - $5,000 $5,000 - $10,000 Over $10,000 "
+    "0 \u2013 100% of FPL 100% 100% 100% 100% 100% 301% to 400% of FPL 42% 42% 42% 42% 42%"
+)
+
+
+def test_balance_tables_keep_a_band_whose_columns_all_agree():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(TOMAH_AGREEING_ROW, balance_tiers(("300", "400", 42)))
+
+
+def test_balance_tables_leave_henry_mayos_grid_to_the_owner():
+    # The grid's eight bill-size columns sit in the document just before the quote, but each
+    # band holds three net-asset sub-rows of eight: only the grid rule, which is not ported,
+    # would reject its flat 75% for 201-400%.
+    from waive.atlas.verify import dollar_columns, tiers_split_by_balance
+
+    tiers = balance_tiers(("200", "400", 75))
+    assert dollar_columns(normalize(HENRY_MAYO_GRID), HENRY_MAYO_POLICY) == 8
+    assert not tiers_split_by_balance(HENRY_MAYO_GRID, tiers, HENRY_MAYO_POLICY)
+    assert not tiers_split_by_balance(HENRY_MAYO_GRID, tiers)
+
+
+def test_balance_tables_keep_medstars_regulated_columns():
+    # MedStar (210015, MD), stored quote: two columns by kind of service, no dollar header (R10).
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "Financial Assistance Level\nFree / Reduced-Cost Care\n\nAdjusted Percentage of\nPoverty Level"
+        "\n\nHSCRC-Regulated\nServices\nWashington Hospitals,\nHospital-Based Physician\nPractices, and "
+        "non-HSCRC\nRegulated Services\n0% to 200%\n100%\n100%\n201% to 250%\n75%\n%\n80%\n251% to "
+        "300%\n60%\n60%\n301% to 350%\n  40%\n\n351% to 400%\n  20%"
+    )
+    tiers = balance_tiers(
+        ("200", "250", 75), ("250", "300", 60), ("300", "350", 40), ("350", "400", 20)
+    )
+    assert quote_found(quote, MEDSTAR_FRANKLIN_SQUARE_POLICY)
+    assert not tiers_split_by_balance(quote, tiers, MEDSTAR_FRANKLIN_SQUARE_POLICY)
+
+
+def test_balance_tables_keep_mercys_income_dollars_inside_the_rows():
+    # Mercy (371313, OK), stored quote: hospital and physician columns, then income by family
+    # size in dollars inside each row. No dollar header sits above a row.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "I\n0 - 200%\n100%\n100%\n$0 - $31,920\n$0 - $43,280\n$0- $54,640\n$0 - $66,000\n$0 - $77,360\n"
+        "$0 - $88,720\n$0 - $100,080\n$0 - $111,440\n$0 - $122,800\n$0 - $134,160\nII\n201% - 300%\n80%\n"
+        "70%\n$31,921-$47,880\n$43,281-$64,920\n$54,641- $81,960\n$66,001-$99,000\n$77,361-$116,040\n"
+        "$88,721-$133,080\n$100,081-$150,120\n$111,441-$167,160\n$122,801-$184,200\n$134,161-$201,240"
+    )
+    assert quote_found(quote, MERCY_KINGFISHER_PAGE)
+    assert not tiers_split_by_balance(
+        quote, balance_tiers(("200", "300", 80)), MERCY_KINGFISHER_PAGE
+    )
+
+
+def test_balance_tables_keep_a_discount_and_patient_share_column():
+    # Madelia Health (241323, MN), stored quote: a discount column and the patient's share beside it.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "Sliding Fee Discount Schedule\nHousehold Income (% of Federal Poverty Guidelines)\nFinancial "
+        "Assistance Patient Responsibility\nUp to 200% FPG 100% Discount 0%\n201%\u2013250% FPG 80% "
+        "Discount 20%\n251%\u2013300% FPG 60% Discount 40%\n301%\u2013350% FPG 40% Discount 60%\n"
+        "351%\u2013400% FPG 20% Discount 80%"
+    )
+    tiers = balance_tiers(
+        ("200", "250", 80), ("250", "300", 60), ("300", "350", 40), ("350", "400", 20)
+    )
+    assert quote_found(quote, MADELIA_POLICY)
+    assert not tiers_split_by_balance(quote, tiers, MADELIA_POLICY)
+
+
+def test_balance_tables_keep_income_dollars_by_family_size():
+    # Lawrence County (141344, IL), stored quote: income dollars by family size under the bands.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "<138% 139-200% 250% 300% 350% 375-400%\n1 $21,597.00 $28,952.00 $39,125.00 $46,950.00 "
+        "$54,775.00 $58,687.00 $62,600.00\n2 $29,187.00 $39,127.00 $52,875.00 $63,450.00 $74,025.00 "
+        "$79,312.00 $84,600.00\nLCMH Financial Assistance %\n100% 90% 80% 70% 60% 58%"
+    )
+    tiers = balance_tiers(("138", "200", 90), ("200", "250", 80), ("250", "300", 70))
+    assert not tiers_split_by_balance(quote, tiers)
+
+
+def test_balance_tables_keep_dollar_amounts_in_prose():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "Patients with a balance over $500 and income from 201% to 300% of the FPL receive a 50% "
+        "discount; balances under $500 receive a 25% discount."
+    )
+    assert not tiers_split_by_balance(quote, balance_tiers(("200", "300", 50)))
+
+
+def test_balance_tables_keep_a_family_size_header_over_bands():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "Family Size 1 2 3 4 Annual Income $15,650 $21,150 $26,650 $32,150 "
+        "201% - 300% 75% 301% - 400% 50%"
+    )
+    assert not tiers_split_by_balance(quote, balance_tiers(("200", "300", 75), ("300", "400", 50)))
+
+
+# The first skeptic's false positives: correct fields the diagnosis's first draft rejected. An
+# income table with two dollar columns (100% and 200% FPL by family size) in the document.
+BALANCE_INCOME_2COL = (
+    "Federal Poverty Guidelines Family Size 100% FPL 200% FPL 1 $15,650 $31,300 2 $21,150 $42,300 "
+    "3 $26,650 $53,300 4 $32,150 $64,300 5 $37,650 $75,300 6 $43,150 $86,300 7 $48,650 $97,300 "
+    "8 $54,150 $108,300 "
+)
+
+BALANCE_SKEPTIC_FALSE_POSITIVES = [
+    pytest.param(
+        "% FPL Discount Patient Pays 0% - 200% 100% 0% 201% - 250% 80% 20% 251% - 300% 60% 40% 301% - 400% 40% 60%",
+        BALANCE_INCOME_2COL + "Sliding Scale: % FPL Discount Patient Pays 0% - 200% 100% 0% 201% - 250% 80% 20% "
+        "251% - 300% 60% 40% 301% - 400% 40% 60% Applications are",
+        [("200", "250", 80), ("250", "300", 60), ("300", "400", 40)],
+        id="E1-income-table-before-discount-patient-pays",
+    ),
+    pytest.param(
+        "Hospital Physician 0% - 200% 100% 100% 201% - 300% 75% 50% 301% - 400% 50% 25%",
+        BALANCE_INCOME_2COL + "Discount Hospital Physician 0% - 200% 100% 100% 201% - 300% 75% 50% 301% - 400% 50% 25% Applications",
+        [("200", "300", 75), ("300", "400", 50)],
+        id="E2-income-table-before-hospital-physician",
+    ),
+    pytest.param(
+        "FPL Discount Patient Responsibility Individual Family of Four 0% - 200% 100% 0% $0 - $31,300 $0 - $64,300 "
+        "201% - 250% 75% 25% $31,301 - $39,125 $64,301 - $80,375 251% - 300% 50% 50% $39,126 - $46,950 $80,376 - $96,450",
+        None,
+        [("200", "250", 75), ("250", "300", 50)],
+        id="E3-two-income-ranges-ending-each-row",
+    ),
+    pytest.param(
+        "Income Level Discount Amount Owed Income From Income To 0% - 200% 100% 0% $0 $64,300 201% - 250% 75% 25% $64,301 $80,375 "
+        "251% - 300% 50% 50% $80,376 $96,450",
+        None,
+        [("200", "250", 75), ("250", "300", 50)],
+        id="E4-income-from-to-cells",
+    ),
+    pytest.param(
+        "FPL Hospital Discount Clinic Discount Hospital Minimum Clinic Nominal Fee 0% - 100% 100% 100% $0 $0 101% - 150% 80% 75% $25 $20 "
+        "151% - 200% 60% 50% $50 $30",
+        None,
+        [("100", "150", 80), ("150", "200", 60)],
+        id="E5-fees-ending-each-row",
+    ),
+    pytest.param(
+        "deductibles above $1,500 $3,000 || 201% - 300% 75% 50% 301% - 400% 50% 25%",
+        None,
+        [("200", "300", 75), ("300", "400", 50)],
+        id="E9-span-join-puts-dollars-before-the-rows",
+    ),
+    pytest.param(
+        "Standard Discount Prompt Pay 201% - 250% 75% 80% 251% - 300% 50% 55%",
+        BALANCE_INCOME_2COL + "Standard Discount Prompt Pay 201% - 250% 75% 80% 251% - 300% 50% 55% Applications",
+        [("200", "250", 75), ("250", "300", 50)],
+        id="E11-income-table-before-standard-prompt-pay",
+    ),
+    pytest.param(
+        "Hospital Physician 201% - 300% 75% 50% 301% - 400% 50% 25% Patients above 400% of FPL may receive a 10% discount or 20%",
+        BALANCE_INCOME_2COL + "Hospital Physician 201% - 300% 75% 50% 301% - 400% 50% 25% Patients above 400% of FPL "
+        "may receive a 10% discount or 20% ",
+        [("200", "300", 75), ("300", "400", 50)],
+        id="E15-income-table-before-hospital-physician-with-prose",
+    ),
+    pytest.param(
+        "0% - 200% 100% 100% 100% $31,300 $42,300 $53,300 201% - 300% 75% 60% 50% $46,950 $63,450 $79,950 "
+        "301% - 400% 50% 40% 25% $62,600 $84,600 $106,600",
+        None,
+        [("200", "300", 75), ("300", "400", 50)],
+        id="E17-three-incomes-ending-each-row-over-three-columns",
+    ),
+    pytest.param(
+        "Prompt Pay Discount Balance $1 - $999 $1,000 and over 30% 50% Sliding Scale Hospital Physician "
+        "201% - 300% 75% 50% 301% - 400% 50% 25%",
+        None,
+        [("200", "300", 75), ("300", "400", 50)],
+        id="N1-prompt-pay-by-balance-before-hospital-physician",
+    ),
+    pytest.param(
+        "Family of 4 income $64,301 - $80,375 $80,376 - $96,450 201% - 250% 75% 25% 251% - 300% 50% 50%",
+        None,
+        [("200", "250", 75), ("250", "300", 50)],
+        id="N3-family-of-4-income-header-over-discount-patient-pays",
+    ),
+    pytest.param(
+        "Patient balances considered: $1 - $499 $500 and over Hospital Physician 201% - 300% 75% 50% 301% - 400% 50% 25%",
+        None,
+        [("200", "300", 75), ("300", "400", 50)],
+        id="R3b-balance-line-then-column-labels",
+    ),
+    pytest.param(
+        "Copay $0 $0 0% to 200% 100% 100% 201% to 250% 75% 80%",
+        None,
+        [("200", "250", 75)],
+        id="R5-copay-pair-before-two-columns",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "document", "bands"), BALANCE_SKEPTIC_FALSE_POSITIVES)
+def test_balance_tables_keep_the_first_skeptics_false_positives(quote, document, bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands), document)
+
+
+BALANCE_FLAT_TABLES = [
+    pytest.param(
+        "Account balance under $1,000 $1,000 and over 0% - 200% 100% 100% 201% - 300% 50% 50% 301% - 400% 25% 25% "
+        "over 400% 0% 0% amounts generally billed apply (AGB 38%)",
+        [("200", "300", 50), ("300", "400", 25)],
+        id="G1-flat-two-column-table-with-a-trailing-note",
+    ),
+    pytest.param(
+        "Balance under $1,000 $1,000 - $5,000 over $5,000 201% - 300% 50% 50% 50% 301% - 400% 25% 25% 25% "
+        "400% or greater 0% 0% prompt pay discount 50%",
+        [("200", "300", 50), ("300", "400", 25)],
+        id="G2-flat-three-column-table-with-a-prompt-pay-note",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "bands"), BALANCE_FLAT_TABLES)
+def test_balance_tables_keep_a_flat_table_with_trailing_percentages(quote, bands):
+    # The header is a real bill-size header, but every row agrees across the columns.
+    from waive.atlas.verify import dollar_columns, tiers_split_by_balance
+
+    assert dollar_columns(normalize(quote)) >= 2
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands))
+
+
+# The first skeptic's other correct wordings, which no version rejects: pinned so a later change
+# does not start rejecting them.
+BALANCE_OTHER_CORRECT_WORDINGS = [
+    pytest.param(
+        "Income as % of FPL Balance $1 - $1,000 $1,001 - $5,000 $5,001+ 201% - 250% 75% 75% 75% 251% - 300% 50% 50% 50%",
+        None, [("200", "250", 75), ("250", "300", 50)], id="E6-balance-columns-that-agree",
+    ),
+    pytest.param(
+        "Household Size 1 2 3 4 200% FPL $31,300 $42,300 $53,300 $64,300 201% - 250% 75% 251% - 300% 50% 301% - 400% 25%",
+        None, [("200", "250", 75), ("250", "300", 50), ("300", "400", 25)], id="E7-family-size-income-header",
+    ),
+    pytest.param(
+        "Patients with balances of $500 $1,000 or more may apply. Uninsured Underinsured 201% - 300% 75% 50% 301% - 400% 50% 25%",
+        None, [("200", "300", 75), ("300", "400", 50)], id="E8-prose-dollars-then-two-columns",
+    ),
+    pytest.param(
+        "0% - 200% 100% 0% $0 - $64,300 201% - 250% 75% 25% $64,301 - $80,375 251% - 300% 50% 50% $80,376 - $96,450",
+        None, [("200", "250", 75), ("250", "300", 50)], id="E12-one-income-range-per-row",
+    ),
+    pytest.param(
+        "% FPL 0% - 200% 201% - 250% 251% - 300% Family of 4 $0 - $64,300 $64,301 - $80,375 $80,376 - $96,450 Discount 100% 75% 50%",
+        None, [("200", "250", 75), ("250", "300", 50)], id="E13-horizontal-table-with-an-income-row",
+    ),
+    pytest.param(
+        "Annual income 100% FPL 200% FPL 8 $54,150 $108,300 201% - 300% 75% 351% - 400% 20% patients above 400% may receive 10% off.",
+        None, [("200", "300", 75), ("350", "400", 20)], id="E14-income-thresholds-then-single-column",
+    ),
+    pytest.param(
+        "Annual income for a family of 4 $0 - $64,300 $64,301 - $80,375 $80,376 - $96,450 0% - 200% 100% 201% - 250% 75% 251% - 300% 50%",
+        None, [("200", "250", 75), ("250", "300", 50)], id="N2-family-of-4-ranges-over-single-discounts",
+    ),
+    pytest.param(
+        "under $1,000 $1,000 - $2,500 $2,500 - $5,000 over $5,000 301% to 400% of fpl 42% 42% 42% 42%",
+        None, [("300", "400", 42)], id="N4-band-whose-columns-agree",
+    ),
+    pytest.param(
+        "Assets $0 - $10,000 $10,001 - $25,000 over $25,000 0% - 200% 100% 75% 50% 201% - 300% 50% 50% 50%",
+        None, [("200", "300", 50)], id="N6-asset-header-band-that-agrees",
+    ),
+    pytest.param(
+        "Income (1 person) $0 - $15,650 $15,651 - $23,475 $23,476 - $31,300 0-100% 101-150% 151-200% Discount 100% 75% 50%",
+        None, [("100", "150", 75), ("150", "200", 50)], id="R1-income-ranges-over-a-horizontal-table",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "document", "bands"), BALANCE_OTHER_CORRECT_WORDINGS)
+def test_balance_tables_keep_other_correct_wordings(quote, document, bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands), document)
+
+
+# The first skeptic's correct readings of horizontal tables (the misaligned-rows rule's false
+# positives): with that rule not ported, nothing here rejects them.
+BALANCE_HORIZONTAL_TABLES = [
+    pytest.param("% of FPL 0-100% 101-138% 139-200% 201-250% 251-300% Discount Apply for Medicaid 100% 75% 50%",
+                 [("200", "250", 75), ("250", "300", 50)], id="H1"),
+    pytest.param("Poverty Guideline 0-100% 101-138% 139-200% 201-250% 251-300% 301-400% Adjustment Medicaid "
+                 "Presumptive Charity 60% 40% 20%",
+                 [("200", "250", 60), ("250", "300", 40), ("300", "400", 20)], id="H9"),
+    pytest.param("FPL 100% 200% 250% 300% 350% 400% Assistance Full Charity 80% 60% 40% 20%",
+                 [("200", "250", 80), ("250", "300", 60), ("300", "350", 40), ("350", "400", 20)], id="H10"),
+    pytest.param("FPL 100% 133% 150% 200% 250% 300% Discount Medicaid 90% 75% 50% 25%",
+                 [("133", "150", 90), ("150", "200", 75), ("200", "250", 50), ("250", "300", 25)], id="H15"),
+    pytest.param("Poverty Level 0-100% 101-138% 139-250% 251-300% 301-400% Discount Medicaid Free 50% 30% 10%",
+                 [("250", "300", 30), ("300", "400", 10)], id="H16"),
+    pytest.param("Hospital FPL 0-200% 201-250% 251-300% 301-400% Discount 100% 75% 50% 25% Clinic FPL 0-100% "
+                 "101-150% 151-200% 201-250% 251-300% 301-400% Sliding Fee Discount 100% 75% 50% 25% Nominal fee $20 $40",
+                 [("200", "250", 75), ("250", "300", 50), ("300", "400", 25)], id="H17"),
+    pytest.param("Poverty Level 0-100% 101-138% 139-250% 251-300% 301-400% Medicaid Free Discount 50% 30% 10%",
+                 [("250", "300", 30), ("300", "400", 10)], id="H18"),
+    pytest.param("FPL 100% 150% 200% 250% 300% 350% Discount 100% 75% 50% 25%",
+                 [("100", "150", 75), ("150", "200", 50), ("200", "250", 25), ("250", "300", 25)], id="H19"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "bands"), BALANCE_HORIZONTAL_TABLES)
+def test_balance_tables_keep_horizontal_table_readings(quote, bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands))
+
+
+# The first skeptic's true positives: one column of a bill-size table, still rejected.
+BALANCE_TRUE_POSITIVES = [
+    pytest.param(
+        "Income as Percent of Federal Poverty Guidelines $ 1 \u2013 1000 $ 1001 \u2013 3500 $ 3501 \u2013 10,000 $ 10,000+ "
+        "351% - 400% 57% 57% 65% 100% 301% - 350% 57% 60% 80% 100%",
+        [("300", "350", 80), ("350", "400", 65)], id="E16-third-column-stored",
+    ),
+    pytest.param(
+        "FPL Charges less than $1,000 $1,000 or more 201% - 300% 50% 75% 301% - 400% 25% 50%",
+        [("200", "300", 50), ("300", "400", 25)], id="E18-less-than-or-more-heads",
+    ),
+    pytest.param(
+        "Charges $0 - $4,999 $5,000+ 201% - 250% 75% 80% 251% - 300% 50% 60%",
+        [("200", "250", 75), ("250", "300", 50)], id="N7-charges-header",
+    ),
+    pytest.param(
+        "Out-of-pocket balance $0 - $999 $1,000 - $4,999 $5,000+ 201% - 300% 40% 60% 80% 301% - 400% 20% 40% 60%",
+        [("200", "300", 40), ("300", "400", 20)], id="R4-out-of-pocket-balance",
+    ),
+    pytest.param(
+        "Balance $0.00 to $999.99 $1,000.00 and above 201% - 300% 50% 75% 301% - 400% 25% 50%",
+        [("200", "300", 50), ("300", "400", 25)], id="R6-heads-with-to-and-cents",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "bands"), BALANCE_TRUE_POSITIVES)
+def test_balance_tables_reject_one_column_of_a_bill_size_table(quote, bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert tiers_split_by_balance(quote, balance_tiers(*bands))
+
+
+@pytest.mark.parametrize(
+    ("quote", "document", "bands"),
+    [
+        pytest.param(
+            "Income Assets under $10,000 $10,000 - $50,000 over $50,000 201% - 250% 75% 50% 25% 251% - 300% 50% 25% 0%",
+            None, [("200", "250", 75), ("250", "300", 50)], id="E10-asset-grid-from-10000 (D keeps 'size of bill' true)",
+        ),
+        pytest.param(
+            "Balance up to $1,000 up to $5,000 over $5,000 201% - 300% 50% 60% 75%",
+            None, [("200", "300", 50)], id="N5-cumulative-up-to-heads (B)",
+        ),
+        pytest.param(
+            "351% - 400% 57% 57% 65% 100% 301% - 350% 57% 60% 80% 100%",
+            "Poverty Guidelines $ 1 - 1000 $ 1001 - 3500 $ 3501 - 10,000 $ 10,000+ 400% or greater 0% 0% 0% 0% "
+            "351% - 400% 57% 57% 65% 100% 301% - 350% 57% 60% 80% 100% end",
+            [("300", "350", 57), ("350", "400", 57)], id="N8-rows-only-quote-below-a-non-header-row",
+        ),
+    ],
+)  # fmt: skip
+def test_balance_tables_accepted_misses(quote, document, bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands), document)
+
+
+def test_balance_tables_a_bare_balance_line_over_the_rows_still_fires():
+    # R3, accepted over-reach: a bare balance line directly over the rows, which any reader would
+    # take as the table's header.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = "Patient balances considered: $1 - $499 $500 and over 201% - 300% 75% 50% 301% - 400% 50% 25%"
+    assert tiers_split_by_balance(quote, balance_tiers(("200", "300", 75), ("300", "400", 50)))
+
+
+@pytest.mark.parametrize(
+    ("header", "tiles"),
+    [
+        ("$ 1 - 1000 $ 1001 - 3500 $ 3501 - 10,000 $ 10,000+", True),  # Prairie Ridge
+        ("<$1,000 $1,001 - $2,500 $2,501 - $5,000 >$50,000", True),  # Cameron (shortened)
+        ("under $1,000 $1,000 - $2,500 $2,500 - $5,000 over $10,000", True),  # shared endpoints
+        ("$54,150 $108,300", False),  # B: bare amounts are never heads
+        ("$1,000 $5,000 and over", False),  # B: a bare first head
+        ("$1 - $999 <$5,000", False),  # B: open-low only first
+        ("$10,000+ $1 - $999", False),  # B: open-high only last
+        ("$1 - $1,000 $500 - $2,000", False),  # B: overlapping heads
+        ("$1,000 - $500 $1,001+", False),  # B: a range must rise
+        ("$0 - $31,300 $0 - $64,300", False),  # B: family-size ranges both from $0
+        ("$1,001 - $5,000 $5,001+", False),  # D: first head above $1,000
+        ("<$1,500 $1,500+", False),  # D: open-low head above $1,000
+        ("$10,000 - $50,000 over $50,000", False),  # D: an asset grid from $10,000
+        ("$64,301 - $80,375 $80,376 - $96,450", False),  # D: family-of-4 income bands
+        ("<$1,000 $1,000+", True),  # D: exactly $1,000 counts
+        ("$0 - $31,300 $31,301 - $62,600", False),  # D2: a first range ending above $10,000
+        ("$1 - $10,000 $10,001+", True),  # D2: a first range ending at exactly $10,000 counts
+    ],
+)
+def test_balance_heads_tile(header, tiles):
+    from waive.atlas.verify import heads_tile
+
+    assert heads_tile(normalize(header)) is tiles
+
+
+def test_balance_a_dollar_runs_after_the_first_row_with_cells_are_not_a_header():
+    # A: the income ranges that end row 1 sit right before row 2's label.
+    from waive.atlas.verify import dollar_columns, tiers_split_by_balance
+
+    quote = "0% - 100% 100% 100% $0 - $999 $1,000+ 101% - 200% 75% 50%"
+    assert dollar_columns(normalize(quote)) == 0
+    assert not tiers_split_by_balance(quote, balance_tiers(("100", "200", 75)))
+
+
+def test_balance_c_a_bare_percentage_is_not_a_row_label():
+    # C: "$1 - $999 $1,000 and over 30% 50%" is a prompt-pay line, not the scale's header.
+    from waive.atlas.verify import dollar_columns
+
+    quote = "Balance $1 - $999 $1,000 and over 30% 50% Sliding Scale Hospital Physician 201% - 300% 75% 50%"
+    assert dollar_columns(normalize(quote)) == 0
+
+
+def test_balance_c_each_label_form_is_matched_on_its_own():
+    # "$1,000 and over 0% - 200%": the header still ends right before the band label.
+    from waive.atlas.verify import dollar_columns, tiers_split_by_balance
+
+    quote = "Account balance under $1,000 $1,000 and over 0% - 200% 100% 100% 201% - 300% 50% 75%"
+    assert dollar_columns(normalize(quote)) == 2
+    assert tiers_split_by_balance(quote, balance_tiers(("200", "300", 50)))
+
+
+def test_balance_c_look_back_only_when_the_quote_starts_at_a_row_label():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    rows = "201% - 300% 50% 75% 301% - 400% 25% 50%"
+    doc = "Charges under $1,000 $1,000 and over " + rows + " end"
+    tiers = balance_tiers(("200", "300", 50), ("300", "400", 25))
+    assert tiers_split_by_balance(rows, tiers, doc)
+    heads = "Hospital Physician " + rows
+    assert not tiers_split_by_balance(
+        heads, tiers, "Charges under $1,000 $1,000 and over " + heads + " end"
+    )
+
+
+def test_balance_tables_quote_found_only_through_squashing_never_reads_the_document():
+    # The document writes the bands without spaces ("201%-300%"): quote_found finds the rows only
+    # in its hyphen- and space-squashed form, so the quote has no position in the document and the
+    # header before it is never read. The same rows written as quoted are read through it.
+    from waive.atlas.verify import BALANCE_COLUMNS_REASON, tiers_split_by_balance
+
+    rows = "201% - 300% 50% 75% 301% - 400% 25% 50%"
+    bands = [("200", "300", 50), ("300", "400", 25)]
+    tiers = balance_tiers(*bands)
+    spaced = "Charges under $1,000 $1,000 and over " + rows + " end"
+    squashed = "Charges under $1,000 $1,000 and over 201%-300% 50% 75% 301%-400% 25% 50% end"
+    assert quote_found(rows, spaced) and tiers_split_by_balance(rows, tiers, spaced)
+    assert quote_found(rows, squashed)
+    assert normalize(squashed).find(normalize(rows)[:80]) == -1
+    assert not tiers_split_by_balance(rows, tiers, squashed)
+    for document, expected in ((spaced, [BALANCE_COLUMNS_REASON]), (squashed, [])):
+        docs = {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + "\n" + document + "\n"}
+        report = verify_sheet(with_tiers_in(rows, bands, "WI"), docs)
+        tiers_reasons = [r for path, r in report.rejected if path == "eligibility.discount_tiers"]
+        assert tiers_reasons == expected
+
+
+def test_balance_f_no_words_between_the_header_and_the_label():
+    from waive.atlas.verify import tiers_split_by_balance
+
+    tiers = balance_tiers(("200", "300", 50), ("300", "400", 25))
+    assert tiers_split_by_balance("Charges under $1,000 $1,000 and over 201% - 300% 50% 75%", tiers)
+    assert not tiers_split_by_balance(
+        "Charges under $1,000 $1,000 and over Hospital Physician 201% - 300% 50% 75%", tiers
+    )
+
+
+@pytest.mark.parametrize("bands", [[], [("200", "300", 50)]])
+def test_balance_tables_degenerate_inputs(bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance("no table here at all", balance_tiers(*bands))
+    assert not tiers_split_by_balance("", balance_tiers(*bands), "")
+
+
+# Income written as $0-based ranges for each family size, and a two-column scale.
+BALANCE_INCOME_RANGES = "Family Size 0-100% FPL 101-200% FPL 1 $0 - $15,650 $15,651 - $31,300 8 $0 - $54,150 $54,151 - $108,300 "
+BALANCE_SCALE = "0% - 200% 100% 100% 201% - 300% 75% 50% 301% - 400% 50% 25%"
+
+
+def test_balance_tables_keep_income_ranges_with_the_scales_heading_between():
+    # The scale's own heading and column heads sit between the income table and the rows.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    doc = BALANCE_INCOME_RANGES + "Discount Schedule Hospital Physician " + BALANCE_SCALE + " end"
+    tiers = balance_tiers(("200", "300", 75), ("300", "400", 50))
+    assert not tiers_split_by_balance(BALANCE_SCALE, tiers, doc)
+
+
+# --- the second skeptic's narrowings: G (the header sits over a row with cells of its own), H
+# (the stored percentage is one of its own row's cells), D2 (a first range ends at or below
+# $10,000). Each wording below is a correct field the first narrowing still rejected.
+
+
+def test_balance_tables_keep_income_ranges_right_before_the_rows():
+    # D2: the last family's two $0-based income ranges sit right before a two-column scale, with
+    # no heading or column heads between. The first narrowing read them as a bill-size header
+    # (the reviser's residual); "$0 - $54,150" ends above $10,000, so it is no bill size.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    tiers = balance_tiers(("200", "300", 75), ("300", "400", 50))
+    assert not tiers_split_by_balance(
+        BALANCE_SCALE, tiers, BALANCE_INCOME_RANGES + BALANCE_SCALE + " end"
+    )
+    assert not tiers_split_by_balance(BALANCE_INCOME_RANGES + BALANCE_SCALE, tiers)
+
+
+# Monthly income limits as $0-based ranges for each household size: every range ends below
+# $10,000, so D2 does not apply.
+BALANCE_MONTHLY_INCOME_RANGES = (
+    "Monthly Income Limits Household Size Free Care Discounted Care 1 $0 - $2,660 $2,661 - $5,320 "
+    "2 $0 - $3,607 $3,608 - $7,213 "
+)
+
+
+@pytest.mark.xfail(strict=True, reason="rule.md, risks after the narrowing, item 1")
+@pytest.mark.parametrize("in_quote", [True, False], ids=["in-the-quote", "look-back"])
+def test_balance_tables_monthly_income_ranges_right_before_the_rows_are_a_residual(in_quote):
+    # rule.md's "risks after the narrowing", item 1: $0-based income ranges followed directly by a
+    # two-column scale, with no heading or column heads between, read as a bill-size header. D2
+    # removes the annual ranges above; monthly ones end below $10,000 and still hold the sheet.
+    # No stored document has this layout.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    tiers = balance_tiers(("200", "300", 75), ("300", "400", 50))
+    if in_quote:
+        assert not tiers_split_by_balance(BALANCE_MONTHLY_INCOME_RANGES + BALANCE_SCALE, tiers)
+    else:
+        document = BALANCE_MONTHLY_INCOME_RANGES + BALANCE_SCALE + " end"
+        assert not tiers_split_by_balance(BALANCE_SCALE, tiers, document)
+
+
+def test_balance_tables_keep_tiling_income_ranges_for_two_family_sizes():
+    # D2 (R2, contrived): income ranges for 1 and 2 persons that tile from $0 by accident, over
+    # a two-column scale. The first range ends at $15,650, above any bill-size head.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "Income 1 person 2 persons $0 - $15,650 $15,651 - $21,150 0% - 100% 100% 100% 101% - 200% 75% 50% "
+        "201% - 300% 50% 25%"
+    )
+    assert not tiers_split_by_balance(quote, balance_tiers(("100", "200", 75), ("200", "300", 50)))
+
+
+# A free/discounted-care income grid (8 family sizes, ranges from $0), and a hospital|physician
+# scale.
+BALANCE_FAMILY_GRID = (
+    "Annual Household Income Family Size Free Care Discounted Care 1 $0 - $31,300 $31,301 - $62,600 "
+    "2 $0 - $42,300 $42,301 - $84,600 3 $0 - $53,300 $53,301 - $106,600 4 $0 - $64,300 $64,301 - $128,600 "
+    "5 $0 - $75,300 $75,301 - $150,600 6 $0 - $86,300 $86,301 - $172,600 7 $0 - $97,300 $97,301 - $194,600 "
+    "8 $0 - $108,300 $108,301 - $216,600 "
+)
+BALANCE_TWO_COLUMN_ROWS = (
+    "0% - 200% 100% 100% 201% - 250% 80% 60% 251% - 300% 60% 40% 301% - 400% 40% 20%"
+)
+
+BALANCE_SECOND_SKEPTIC_KEPT = [
+    pytest.param(
+        "Household Income (Family of 4) % of FPL Discount $0 - $64,300 $64,301 - $80,375 $80,376 - $96,450 $96,451 - $128,600 "
+        "0% - 200% 201% - 250% 251% - 300% 301% - 400% 100% 75% 50% 25%",
+        None, [("200", "250", 75), ("250", "300", 50), ("300", "400", 25)],
+        id="X1-G-D2-column-major-table-income-fpl-discount",
+    ),
+    pytest.param(
+        "Income (Family of 4) % FPL Hospital Physician $0 - $64,300 $64,301 - $80,375 $80,376 - $96,450 0% - 200% 201% - 250% 251% - 300% "
+        "100% 75% 50% 100% 50% 25%",
+        None, [("200", "250", 75), ("250", "300", 50)],
+        id="X3-G-D2-column-major-table-income-fpl-hospital-physician",
+    ),
+    pytest.param(
+        "$0 - $15,650 $15,651 - $31,300 $31,301 - $39,125 $39,126 - $46,950 0% - 100% 101% - 200% 201% - 250% 251% - 300% 100% 100% 60% 40% "
+        "Annual income (1 person) Income as % of FPL Discount",
+        None, [("200", "250", 60), ("250", "300", 40)],
+        id="X4-G-D2-horizontal-table-with-its-row-labels-after-the-cells",
+    ),
+    pytest.param(
+        BALANCE_TWO_COLUMN_ROWS,
+        BALANCE_FAMILY_GRID + BALANCE_TWO_COLUMN_ROWS + " Applications are available at registration.",
+        [("200", "250", 80), ("250", "300", 60), ("300", "400", 40)],
+        id="X5-D2-income-grid-right-before-the-rows-quoted-alone",
+    ),
+    pytest.param(
+        "Insured patients (balance after insurance) $1 - $999 $1,000 - $4,999 $5,000+ 201% - 250% 50% 60% 70% 251% - 300% 30% 40% 50% "
+        "Uninsured patients Income as % of FPL Discount 201% - 250% 80% 251% - 300% 60%",
+        None, [("200", "250", 80), ("250", "300", 60)],
+        id="X8-H-uninsured-tiers-after-an-insured-table-by-balance",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "document", "bands"), BALANCE_SECOND_SKEPTIC_KEPT)
+def test_balance_tables_keep_the_second_skeptics_wordings(quote, document, bands):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands), document)
+
+
+@pytest.mark.parametrize(
+    ("quote", "bands"),
+    [
+        pytest.param(
+            "Monthly Household Income (Family of 4) % of FPL Discount $0 - $5,358 $5,359 - $6,698 $6,699 - $8,038 $8,039 - $10,717 "
+            "0% - 200% 201% - 250% 251% - 300% 301% - 400% 100% 75% 50% 25%",
+            [("200", "250", 75), ("250", "300", 50), ("300", "400", 25)],
+            id="X1-monthly-income",
+        ),
+        pytest.param(
+            "$0 - $1,304 $1,305 - $2,608 $2,609 - $3,260 $3,261 - $3,912 0% - 100% 101% - 200% 201% - 250% 251% - 300% 100% 100% 60% 40% "
+            "Monthly income (1 person) Income as % of FPL Discount",
+            [("200", "250", 60), ("250", "300", 40)],
+            id="X4-monthly-income",
+        ),
+    ],
+)  # fmt: skip
+def test_balance_g_a_header_over_a_band_row_is_another_row_of_that_table(quote, bands):
+    # G alone: X1 and X4 with monthly incomes, whose first range ends below $10,000. The income
+    # ranges sit right before a band label that has no cells of its own before the next label: a
+    # table extracted column by column, or a horizontal one, not a header over a row.
+    from waive.atlas.verify import dollar_columns, tiers_split_by_balance
+
+    assert dollar_columns(normalize(quote)) == 0
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands))
+
+
+def test_balance_h_the_insured_tables_own_column_is_still_rejected():
+    # H: the same quote as X8, with the insured table's first column stored: the stored
+    # percentages are cells of their own rows, so the tiers are one column of a bill-size table.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = BALANCE_SECOND_SKEPTIC_KEPT[4].values[0]
+    assert tiers_split_by_balance(quote, balance_tiers(("200", "250", 50), ("250", "300", 30)))
+
+
+# Task 4 review, case 06b: an insured patients' table by balance after insurance, then the
+# uninsured patients' one-column table, whose 80/60/40 is stored. H read only the tier that
+# fires: 40 is a cell of the insured 301-400% row ("20% 30% 40%"), so the sheet was held.
+BALANCE_INSURED_THEN_UNINSURED = (
+    "Insured patients balance after insurance $1 - $999 $1,000 - $4,999 $5,000+ "
+    "201% - 250% 50% 60% 70% 251% - 300% 30% 40% 50% 301% - 400% 20% 30% 40% "
+    "Uninsured patients 201% - 250% 80% 251% - 300% 60% 301% - 400% 40%"
+)
+BALANCE_UNINSURED_BANDS = [("200", "250", 80), ("250", "300", 60), ("300", "400", 40)]
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        pytest.param(BALANCE_INSURED_THEN_UNINSURED, id="06b-40-is-an-insured-cell"),
+        pytest.param(
+            BALANCE_INSURED_THEN_UNINSURED.replace("30% 40% 50% 301%", "30% 60% 50% 301%"),
+            id="06b-60-and-40-are-insured-cells",
+        ),
+    ],
+)
+def test_balance_h_every_stored_tier_reads_its_own_row(quote):
+    # H, every tier: the stored 80 is no cell of the insured 201-250% row, so the tiers come from
+    # another table in the quote, however many of the other values the insured cells share.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*BALANCE_UNINSURED_BANDS))
+
+
+# Task 4 review, case 06c: the insured rows hold 80 and 60 as well, so every stored tier is a cell
+# of its own insured row, and H alone reads the uninsured tiers as the insured "$1,000+" column.
+BALANCE_INSURED_CELLS_SHARED = (
+    "Insured $1 - $999 $1,000+ 201% - 250% 50% 80% 251% - 300% 30% 60% "
+    "Uninsured 201% - 250% 80% 251% - 300% 60%"
+)
+
+
+def test_balance_tables_keep_an_uninsured_single_column_table_after_an_insured_one():
+    # Every stored tier's band labels a later row whose only cell is the stored percentage: the
+    # uninsured patients' one-column table holds every stored value.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    tiers = balance_tiers(("200", "250", 80), ("250", "300", 60))
+    assert not tiers_split_by_balance(BALANCE_INSURED_CELLS_SHARED, tiers)
+
+
+def test_balance_tables_reject_insured_tiers_a_later_single_column_table_holds_only_in_part():
+    # Every stored tier must be in the later one-column table: without its 251-300% row, the 60
+    # is the insured table's "$1,000+" cell alone, and the tiers stay one column of it.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = BALANCE_INSURED_CELLS_SHARED.removesuffix(" 251% - 300% 60%")
+    tiers = balance_tiers(("200", "250", 80), ("250", "300", 60))
+    assert tiers_split_by_balance(quote, tiers)
+
+
+def test_balance_tables_count_a_one_cell_row_only_after_the_tiers_own_row():
+    # The insured table's own 251-300% row has one cell (60): it is the tier's own row, not a
+    # later table, so the 60 is not held by a one-column table after the insured one.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = (
+        "Insured $1 - $999 $1,000+ 201% - 250% 50% 80% 251% - 300% 60% Uninsured 201% - 250% 80%"
+    )
+    tiers = balance_tiers(("200", "250", 80), ("250", "300", 60))
+    assert tiers_split_by_balance(quote, tiers)
+
+
+# Task 4 re-review: close variants of 06c, the uninsured patients' table after the insured one.
+BALANCE_INSURED_ROWS = "Insured $1 - $999 $1,000+ 201% - 250% 50% 80% 251% - 300% 30% 60% "
+# K2: the uninsured rows labelled from the low end of each band.
+BALANCE_UNINSURED_LOW_START = BALANCE_INSURED_ROWS + "Uninsured 200% - 250% 80% 250% - 300% 60%"
+# K3: the uninsured table with the patient's share beside each discount.
+BALANCE_UNINSURED_PATIENT_PAYS = (
+    BALANCE_INSURED_ROWS + "Uninsured Discount Patient pays 201% - 250% 80% 20% 251% - 300% 60% 40%"
+)
+# K6: the word "discount" between each uninsured row's label and its percentage.
+BALANCE_UNINSURED_DISCOUNT_WORD = (
+    BALANCE_INSURED_ROWS + "Uninsured 201% - 250% discount 80% 251% - 300% discount 60%"
+)
+BALANCE_UNINSURED_TIERS = [("200", "250", 80), ("250", "300", 60)]
+
+BALANCE_UNINSURED_TABLE_KEPT = [
+    pytest.param(BALANCE_UNINSURED_LOW_START, BALANCE_UNINSURED_TIERS, id="K2-labels-from-the-low-end"),
+    pytest.param(BALANCE_UNINSURED_PATIENT_PAYS, BALANCE_UNINSURED_TIERS, id="K3-patient-pays-column"),
+    pytest.param(BALANCE_UNINSURED_DISCOUNT_WORD, BALANCE_UNINSURED_TIERS, id="K6-the-word-discount"),
+    # Kept already before the re-review, pinned as they are.
+    pytest.param(
+        "Uninsured 201% - 250% 80% 251% - 300% 60% Insured $1 - $999 $1,000+ 201% - 250% 50% 80% 251% - 300% 30% 60%",
+        BALANCE_UNINSURED_TIERS, id="K1-uninsured-table-before-the-insured-one",
+    ),
+    pytest.param(
+        BALANCE_INSURED_ROWS + "Uninsured 201% to 250% of FPL 80% 251% to 300% of FPL 60%",
+        BALANCE_UNINSURED_TIERS, id="K4-labels-with-to-and-of-fpl",
+    ),
+    pytest.param(
+        "Insured $1 - $999 $1,000+ 201% - 250% 50% 80% 251% - 300% 30% 60% || Uninsured 201% - 250% 80% || 251% - 300% 60%",
+        BALANCE_UNINSURED_TIERS, id="K5-uninsured-table-joined-from-spans",
+    ),
+    pytest.param(
+        "Hospital Balance $1 - $999 $1,000+ 201% - 300% 50% 75% 301% - 400% 25% 50% Physician 201% - 300% 40% 301% - 400% 20%",
+        [("200", "300", 40), ("300", "400", 20)], id="K7-physician-table-after-a-hospital-one-by-balance",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "bands"), BALANCE_UNINSURED_TABLE_KEPT)
+def test_balance_tables_keep_close_variants_of_an_uninsured_table_after_an_insured_one(
+    quote, bands
+):
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert not tiers_split_by_balance(quote, balance_tiers(*bands))
+
+
+BALANCE_LATER_ROWS_HELD = [
+    pytest.param(
+        "Hospital Balance $1 - $999 $1,000+ 201% - 300% 50% 75% 301% - 400% 25% 50% Physician 201% - 300% 40% 301% - 400% 20%",
+        [("200", "300", 50), ("300", "400", 25)], id="K8-hospital-column-beside-a-physician-table-that-differs",
+    ),
+    pytest.param(
+        PRAIRIE_RIDGE_TABLE + " Summary 201% - 250% 70%",
+        PRAIRIE_RIDGE_BANDS, id="K10-a-later-summary-row-holds-one-stored-percentage",
+    ),
+    pytest.param(
+        PRAIRIE_RIDGE_TABLE + " " + PRAIRIE_RIDGE_TABLE,
+        PRAIRIE_RIDGE_BANDS, id="K12-the-table-printed-twice",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("quote", "bands"), BALANCE_LATER_ROWS_HELD)
+def test_balance_tables_still_reject_one_column_beside_later_rows_that_are_no_other_table(
+    quote, bands
+):
+    # K12: a later row that repeats the tier's own row is the same table printed again, not an
+    # uninsured table after it, even though its first cell is the stored percentage.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    assert tiers_split_by_balance(quote, balance_tiers(*bands))
+
+
+def test_balance_tables_read_the_word_discount_only_in_a_later_row():
+    # K6's word is read only where the uninsured table is sought: H still reads a row's cells
+    # right after its label.
+    from waive.atlas.verify import row_cells
+
+    tier = balance_tiers(("200", "250", 80))[0]
+    assert row_cells(normalize("201% - 250% discount 80%"), tier) == []
+
+
 _MISREAD_TIER_SHEETS = [
     ("HARDSHIP_TIER_REASON", CECIL_HARDSHIP, [(400, 450, 40), (450, 500, 35)], "MD",
      CECIL_HARDSHIP),
@@ -2826,6 +5218,8 @@ _MISREAD_TIER_SHEETS = [
     ("TIERS_SPLIT_REASON", TUFTS_SERVICE_TABLE, [(150, 300, 30)], "MA", TUFTS_SERVICE_TABLE),
     ("TIERS_SPLIT_REASON", BERKSHIRE_SERVICE_TABLE, [(0, 400, "46.07")], "MA",
      BERKSHIRE_SERVICE_TABLE),
+    ("BALANCE_COLUMNS_REASON", PRAIRIE_RIDGE_TABLE, PRAIRIE_RIDGE_BANDS, "WI",
+     PRAIRIE_RIDGE_POLICY),
 ]  # fmt: skip
 
 
@@ -2849,6 +5243,11 @@ _TIER_SHEETS_READ_RIGHT = [
     (DARTMOUTH_INSURED_TIERS, DARTMOUTH_BANDS, "NH", DARTMOUTH_AWARDS),
     (UVM_AWARDS, [(250, 400, 40)], "VT", UVM_AWARDS),
     (GRANDVIEW_SPANS, [(250, 300, 95), (300, 350, 89), (350, 400, 84)], "CO", GRANDVIEW_SPANS),
+    (TOMAH_AGREEING_ROW, [(300, 400, 42)], "WI", TOMAH_AGREEING_ROW),
+    (BALANCE_UNINSURED_LOW_START, [(200, 250, 80), (250, 300, 60)], "WI",
+     BALANCE_UNINSURED_LOW_START),
+    (BALANCE_UNINSURED_PATIENT_PAYS, [(200, 250, 80), (250, 300, 60)], "WI",
+     BALANCE_UNINSURED_PATIENT_PAYS),
 ]  # fmt: skip
 
 
@@ -2857,6 +5256,17 @@ def test_verify_sheet_keeps_a_discount_table_read_right(quote, bands, state, doc
     docs = {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + "\n" + document + "\n"}
     report = verify_sheet(with_tiers_in(quote, bands, state), docs)
     assert not [r for r in report.rejected if r[0] == "eligibility.discount_tiers"]
+
+
+def test_verify_sheet_holds_columbus_communitys_bill_size_table():
+    # 521338's table is rejected for its bill-size columns and for nothing else, so no earlier
+    # tiers reason drops it without holding the sheet.
+    from waive.atlas.verify import BALANCE_COLUMNS_REASON, HOLDING_REASONS
+
+    docs = {SAMPLE_SOURCE_ID: SAMPLE_POLICY_TEXT + "\n" + PRAIRIE_RIDGE_POLICY + "\n"}
+    report = verify_sheet(with_tiers_in(PRAIRIE_RIDGE_TABLE, PRAIRIE_RIDGE_BANDS, "WI"), docs)
+    assert report.rejected == [("eligibility.discount_tiers", BALANCE_COLUMNS_REASON)]
+    assert BALANCE_COLUMNS_REASON in HOLDING_REASONS
 
 
 # Novant Health (340085, 340158, 340190, 340195): uninsured patients get a 100% adjustment up to
@@ -3244,6 +5654,249 @@ def test_verify_sheet_keeps_a_free_care_limit_read_right(value, quote, state, do
     assert not [r for r in report.rejected if r[0] == "eligibility.free_care_max_fpl"]
 
 
+# Owensboro Health Muhlenberg (180004, and its sisters 180038 and 180070) published free care to
+# 300% from the system's FAQ page, an Eve import, while policy 100-317, effective 1/6/26, which the
+# same sheets cite, gives "100% assistance" up to 400%. Verbatim from the stored documents.
+OWENSBORO_FAQ_ID = "web-378082c0ab26ee03"
+OWENSBORO_POLICY_ID = "fap-738db57f691c27d1"
+OWENSBORO_FREE_LIMIT = (
+    "Incomes up to 300% of the federal poverty level are eligible for 100% financial assistance."
+)
+OWENSBORO_FAQ = (
+    "Q. What income level qualifies?\nA. Incomes up to 300% of the federal poverty level are "
+    "eligible for 100% financial assistance. A minimum of 80% assistance is available for incomes "
+    "up to 400% of the federal poverty level.\nQ. How much co"
+)
+OWENSBORO_POLICY = (
+    "5. Complies with the Patient Responsibilities listed in Section III.E. \nUnder the Financial "
+    "Assistance Program, Uninsured Patients and Patients with a balance due after insurance that "
+    "\nhave a household income (including Assets such as checking or savings accounts) at or "
+    "below 400% of the Federal \nPoverty Guidelines are eligible for 100% assistance. \n"
+)
+OWENSBORO_DOCS = {OWENSBORO_FAQ_ID: OWENSBORO_FAQ, OWENSBORO_POLICY_ID: OWENSBORO_POLICY}
+# Cape Fear Valley (340028, 340071, 340188, 341315), verbatim: the bracketed "100% assistance"
+# sentence follows the 200% one, and the discount band "between 201% and 400%" follows it.
+CAPE_FEAR_PAGE_ID = "web-d2c67f8bfff0fbae"
+CAPE_FEAR_POLICY = (
+    "Definitions: \nCharity (Indigent) means household income that is equal to or less than 200% "
+    "of the Federal \nPoverty Guidelines.  (Qualifying applicants will receive 100% assistance "
+    "with their hospital \nobligation.) \n \nDiscount means a sliding scale reduction in patient "
+    "balances when household income is between \n201% and 400% of the federal poverty "
+    "guidelines.  The discount will be between 25% and 75%. \n"
+)
+CAPE_FEAR_PAGE = (
+    "Charity (indigent) - household income that is equal to or less than 200% of the Federal "
+    "Poverty Guidelines. (Qualifying applicants will receive 100% assistance with their hospital "
+    "obligation.)\nDiscount - a sliding scale reduction in patient balances when household income "
+    "is between 201% and 500% of the federal poverty guidelines. The discount will be between 25% "
+    "and 75%."
+)
+# A current policy that agrees with the FAQ (constructed).
+POLICY_AGREEING_AT_300 = (
+    "Patients at or below 300% of the Federal Poverty Guidelines are eligible for 100% assistance."
+)
+
+
+def test_policy_free_care_limits_reads_100_percent_assistance():
+    from waive.atlas.verify import free_care_limits_stated, policy_free_care_limits
+
+    assert policy_free_care_limits(OWENSBORO_POLICY) == {Decimal("400")}
+    # The shared reading is unchanged, so publish.document_conflicts still keeps The Outer Banks
+    # Hospital (341324), whose older page alone gives "100% assistance" below 200%.
+    assert free_care_limits_stated(OWENSBORO_POLICY) == set()
+
+
+def test_policy_free_care_limits_ends_a_sentence_after_a_closing_bracket():
+    from waive.atlas.verify import policy_free_care_limits
+
+    assert policy_free_care_limits(CAPE_FEAR_POLICY) == set()
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        # Decision B: a hedged "up to 100% assistance" names no free-care limit (constructed).
+        "Patients with income at or below 400% of the Federal Poverty Guidelines may be eligible "
+        "for up to 100% assistance.",
+        "Patients at or below 400% of the Federal Poverty Guidelines receive up to 100% "
+        "assistance.",
+        # Cost sharing waived is no free band (constructed, Lima's shape).
+        "Insured patients at or below 400% of the Federal Poverty Guidelines receive 100% "
+        "assistance with co-pays and deductibles.",
+    ],
+)
+def test_policy_free_care_limits_skips_hedged_help_and_cost_sharing(policy):
+    from waive.atlas.verify import policy_free_care_limits
+
+    assert policy_free_care_limits(policy) == set()
+
+
+def test_policy_contradicts_web_limit_holds_owensboros_faq():
+    from waive.atlas.verify import policy_contradicts_web_limit
+
+    assert policy_contradicts_web_limit(Decimal("300"), OWENSBORO_FAQ_ID, OWENSBORO_DOCS)
+
+
+@pytest.mark.parametrize(
+    "source_id",
+    [
+        "fap-378082c0ab26ee03",
+        "summary-378082c0ab26ee03",
+        "billing-378082c0ab26ee03",
+        "application-378082c0ab26ee03",
+        "src-st-example-fap",
+    ],
+)
+def test_policy_contradicts_web_limit_reads_only_web_pages(source_id):
+    # The same two texts, the FAQ's under any other class: only a page of the hospital's site is
+    # weighed against its policy. The Outer Banks Hospital (341324) quotes its 300 from ECU
+    # Health's policy, and its older page saying 200 never holds it.
+    from waive.atlas.verify import policy_contradicts_web_limit
+
+    docs = {source_id: OWENSBORO_FAQ, OWENSBORO_POLICY_ID: OWENSBORO_POLICY}
+    assert not policy_contradicts_web_limit(Decimal("300"), source_id, docs)
+
+
+@pytest.mark.parametrize(
+    ("value", "policies"),
+    [
+        # The page agrees with the policy.
+        (400, [OWENSBORO_POLICY]),
+        (300, [POLICY_AGREEING_AT_300]),
+        # The policy names the value among its limits (constructed).
+        (300, ["Patients at or below 300% of the FPL receive free care; patients at 301% to 400% "
+               "of the FPL receive an 80% discount."]),
+        # The policy names no free-care limit (constructed), or only hedged help.
+        (300, ["A sliding scale of discounted charges is available up to 450% of the FPL."]),
+        (300, ["Patients with income at or below 400% of the Federal Poverty Guidelines may be "
+               "eligible for up to 100% assistance."]),
+        # No policy at all.
+        (300, []),
+        # An older stored policy disagrees, the current one agrees (constructed): every policy
+        # that names a limit must disagree.
+        (300, [OWENSBORO_POLICY, POLICY_AGREEING_AT_300]),
+    ],
+)  # fmt: skip
+def test_policy_contradicts_web_limit_keeps(value, policies):
+    from waive.atlas.verify import policy_contradicts_web_limit
+
+    docs = {OWENSBORO_FAQ_ID: OWENSBORO_FAQ}
+    docs |= {f"fap-{number:016x}": policy for number, policy in enumerate(policies)}
+    assert not policy_contradicts_web_limit(Decimal(value), OWENSBORO_FAQ_ID, docs)
+
+
+def test_policy_contradicts_web_limit_needs_the_page_to_name_the_policys_limit():
+    # An accepted miss (constructed from the FAQ): a page that names only its own 300 does not show
+    # that it and the policy describe one scale.
+    from waive.atlas.verify import policy_contradicts_web_limit
+
+    page = OWENSBORO_FAQ.replace(
+        " A minimum of 80% assistance is available for incomes up to 400% of the federal poverty "
+        "level.",
+        "",
+    )
+    docs = {OWENSBORO_FAQ_ID: page, OWENSBORO_POLICY_ID: OWENSBORO_POLICY}
+    assert not policy_contradicts_web_limit(Decimal("300"), OWENSBORO_FAQ_ID, docs)
+    # Nor is a page held whose text is not among the documents.
+    assert not policy_contradicts_web_limit(
+        Decimal("300"), OWENSBORO_FAQ_ID, {OWENSBORO_POLICY_ID: OWENSBORO_POLICY}
+    )
+
+
+def test_policy_contradicts_web_limit_keeps_cape_fear_valley():
+    # A rebuild quoting the page's 200 is right: the policy's bracketed "100% assistance" names no
+    # poverty level, and its 400 tops the discount band.
+    from waive.atlas.verify import policy_contradicts_web_limit
+
+    docs = {CAPE_FEAR_PAGE_ID: CAPE_FEAR_PAGE, "fap-dcd1ac5a6c7aa5c1": CAPE_FEAR_POLICY}
+    assert not policy_contradicts_web_limit(Decimal("200"), CAPE_FEAR_PAGE_ID, docs)
+
+
+@pytest.mark.xfail(strict=True, reason="residual hold the skeptic accepted (C20)")
+def test_policy_contradicts_web_limit_holds_a_right_page_beside_a_county_band():
+    # The skeptic's residual C20 (constructed): the policy's only sentence that is read is a county
+    # residents' "100% assistance" to 400%, the page's own discount top, while its general free
+    # band ("owe nothing") is not read. The right page's 200 is held for the admin, never
+    # rewritten; the shape is not in the corpus. Strict, so a change in reach shows.
+    from waive.atlas.verify import policy_contradicts_web_limit
+
+    page = (
+        "Free care up to 200% of the federal poverty level; discounts up to 400% of the federal "
+        "poverty level."
+    )
+    policy = (
+        "Patients at or below 200% of the FPL owe nothing. Residents of Daviess County at or below "
+        "400% of the FPL are eligible for 100% assistance."
+    )
+    docs = {OWENSBORO_FAQ_ID: page, OWENSBORO_POLICY_ID: policy}
+    assert not policy_contradicts_web_limit(Decimal("200"), OWENSBORO_FAQ_ID, docs)
+
+
+def with_web_free_limit(value, quote, listed):
+    """with_free_limit quoted from the Owensboro FAQ, with the FAQ and the `listed` source ids among
+    the sheet's sources."""
+    sheet = with_free_limit(value, quote)
+    cited = sheet.eligibility.free_care_max_fpl.model_copy(update={"source_id": OWENSBORO_FAQ_ID})
+    sources = [
+        *sheet.sources,
+        *(sheet.sources[0].model_copy(update={"id": id_}) for id_ in [OWENSBORO_FAQ_ID, *listed]),
+    ]
+    return sheet.model_copy(
+        update={
+            "eligibility": sheet.eligibility.model_copy(update={"free_care_max_fpl": cited}),
+            "sources": sources,
+        }
+    )
+
+
+def test_verify_sheet_holds_a_web_free_care_limit_the_policy_contradicts():
+    from waive.atlas.verify import HOLDING_REASONS, WEB_LIMIT_CONTRADICTED_REASON
+
+    sheet = with_web_free_limit(300, OWENSBORO_FREE_LIMIT, [OWENSBORO_POLICY_ID])
+    report = verify_sheet(sheet, DOCS | OWENSBORO_DOCS)
+    assert report.rejected == [("eligibility.free_care_max_fpl", WEB_LIMIT_CONTRADICTED_REASON)]
+    assert WEB_LIMIT_CONTRADICTED_REASON in HOLDING_REASONS
+    # Without the policy the same field passes: no other rule reads the FAQ's 300 as wrong.
+    assert verify_sheet(sheet, DOCS | {OWENSBORO_FAQ_ID: OWENSBORO_FAQ}).ok
+
+
+def test_verify_sheet_gives_a_web_page_ceiling_its_ceiling_reason():
+    # The web-limit hold is the last free-care reason (final review of 7.20, M1): a page's quote
+    # worded as a ceiling on any help keeps CEILING_REASON beside a policy it contradicts
+    # (constructed).
+    from waive.atlas.verify import CEILING_REASON, policy_contradicts_web_limit
+
+    quote = (
+        "Free or discounted care is available to patients with household income at or below 400% "
+        "of the federal poverty level."
+    )
+    page = quote + " Patients at or below 200% of the federal poverty level receive the most help."
+    policy = (
+        "Patients at or below 200% of the Federal Poverty Guidelines are eligible for 100% "
+        "assistance."
+    )
+    docs = {OWENSBORO_FAQ_ID: page, OWENSBORO_POLICY_ID: policy}
+    assert policy_contradicts_web_limit(Decimal(400), OWENSBORO_FAQ_ID, docs)
+    sheet = with_web_free_limit(400, quote, [OWENSBORO_POLICY_ID])
+    report = verify_sheet(sheet, DOCS | docs)
+    assert report.rejected == [("eligibility.free_care_max_fpl", CEILING_REASON)]
+
+
+def test_verify_sheet_weighs_a_web_limit_only_against_the_sheets_own_policies():
+    from waive.atlas.verify import TRANSLATION_REASON
+
+    docs = DOCS | OWENSBORO_DOCS
+    # A policy set aside contradicts nothing.
+    sheet = with_web_free_limit(300, OWENSBORO_FREE_LIMIT, [OWENSBORO_POLICY_ID])
+    assert verify_sheet(sheet, docs, {OWENSBORO_POLICY_ID: TRANSLATION_REASON}).ok
+    # Nor does a stored policy the sheet does not list.
+    assert verify_sheet(with_web_free_limit(300, OWENSBORO_FREE_LIMIT, []), docs).ok
+    # A current policy that agrees beside the older one keeps the page's limit.
+    agreeing = "fap-0000000000000300"
+    sheet = with_web_free_limit(300, OWENSBORO_FREE_LIMIT, [OWENSBORO_POLICY_ID, agreeing])
+    assert verify_sheet(sheet, docs | {agreeing: POLICY_AGREEING_AT_300}).ok
+
+
 # Russell Regional (171350) published an assistance ceiling of 70 from its free-care line, while
 # its table runs on to 200%, the policy's real ceiling.
 RUSSELL_FREE_LINE = (
@@ -3452,20 +6105,27 @@ def test_the_set_aside_reasons_fit_the_withdraw_table():
 
 def test_holding_reasons():
     from waive.atlas.verify import (
+        BALANCE_COLUMNS_REASON,
         CEILING_FREE_BAND_REASON,
         HOLDING_REASONS,
         OTHER_STATE_FACILITY_REASON,
         OTHER_STATE_REASON,
+        WEB_LIMIT_CONTRADICTED_REASON,
     )
 
     assert HOLDING_REASONS == (
         PATIENT_SHARE_REASON,
         CEILING_FREE_BAND_REASON,
         OTHER_STATE_FACILITY_REASON,
+        WEB_LIMIT_CONTRADICTED_REASON,
+        BALANCE_COLUMNS_REASON,
     )
     assert CEILING_FREE_BAND_REASON == "quote states the free-care band, not the ceiling"
     assert OTHER_STATE_FACILITY_REASON == (
         "quote states the band for another state's facilities, named by its postal code"
+    )
+    assert WEB_LIMIT_CONTRADICTED_REASON == (
+        "the free-care limit is quoted from a web page; the hospital's policy states another"
     )
     assert OTHER_STATE_REASON not in HOLDING_REASONS
 
