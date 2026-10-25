@@ -299,7 +299,7 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
-- 2026-10-24 03:28Z — **Task block 7.20 done.** The report's "After the rules" section covers 5 rules on 18 sheets and 12 findings on 8; 8 of the second audit's 9 sheets are handled. New follow-ups: 7.21 (a population label on discount bands, for 490013 and the 18 uninsured-only bands) and 7.22 (assistance ceilings read as free care). No paid calls.
+- 2026-10-25 03:28Z (23:28 ET on 10-24) — **Task block 7.20 done.** The report's "After the rules" section covers 5 rules on 18 sheets and 12 findings on 8; 8 of the second audit's 9 sheets are handled. New follow-ups: 7.21 (a population label on discount bands, for 490013 and the 18 uninsured-only bands) and 7.22 (assistance ceilings read as free care). No paid calls.
 - 2026-10-24 03:01Z — **Task 7.20.3 merged** (6ee6300): upheld audit findings. On this Mac, `record-findings` recorded 12, and `recheck --withdraw` held 190060, 271329, 281320 and 301309 (all four had been published); the Novant four stay held. Recheck: 0 listed. Exports LA, MT, NE and NH and the Mac report refreshed (**886 published**). Tests 2,238 passed, 7 xfailed. No paid calls. To apply on the VM: run `record-findings` there after the next image.
 - 2026-10-24 01:39Z — **Task 7.20.2 merged** (03831cf): four narrow rules from the second audit.
   - insured patients named only in the AGB price cap (KY 180004);
