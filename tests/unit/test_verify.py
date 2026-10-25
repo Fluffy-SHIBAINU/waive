@@ -5079,17 +5079,43 @@ def test_balance_h_every_stored_tier_reads_its_own_row(quote):
     assert not tiers_split_by_balance(quote, balance_tiers(*BALANCE_UNINSURED_BANDS))
 
 
-@pytest.mark.xfail(strict=True, reason="H cannot tell the two tables apart (fix round 1)")
-def test_balance_h_insured_cells_equal_to_every_uninsured_value_are_a_residual():
-    # Task 4 review, case 06c: the insured rows hold 80 and 60 as well, so every stored tier is a
-    # cell of its own insured row and the uninsured tiers read as the insured "$1,000+" column.
+# Task 4 review, case 06c: the insured rows hold 80 and 60 as well, so every stored tier is a cell
+# of its own insured row, and H alone reads the uninsured tiers as the insured "$1,000+" column.
+BALANCE_INSURED_CELLS_SHARED = (
+    "Insured $1 - $999 $1,000+ 201% - 250% 50% 80% 251% - 300% 30% 60% "
+    "Uninsured 201% - 250% 80% 251% - 300% 60%"
+)
+
+
+def test_balance_tables_keep_an_uninsured_single_column_table_after_an_insured_one():
+    # Every stored tier's band labels a later row whose only cell is the stored percentage: the
+    # uninsured patients' one-column table holds every stored value.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    tiers = balance_tiers(("200", "250", 80), ("250", "300", 60))
+    assert not tiers_split_by_balance(BALANCE_INSURED_CELLS_SHARED, tiers)
+
+
+def test_balance_tables_reject_insured_tiers_a_later_single_column_table_holds_only_in_part():
+    # Every stored tier must be in the later one-column table: without its 251-300% row, the 60
+    # is the insured table's "$1,000+" cell alone, and the tiers stay one column of it.
+    from waive.atlas.verify import tiers_split_by_balance
+
+    quote = BALANCE_INSURED_CELLS_SHARED.removesuffix(" 251% - 300% 60%")
+    tiers = balance_tiers(("200", "250", 80), ("250", "300", 60))
+    assert tiers_split_by_balance(quote, tiers)
+
+
+def test_balance_tables_count_a_one_cell_row_only_after_the_tiers_own_row():
+    # The insured table's own 251-300% row has one cell (60): it is the tier's own row, not a
+    # later table, so the 60 is not held by a one-column table after the insured one.
     from waive.atlas.verify import tiers_split_by_balance
 
     quote = (
-        "Insured $1 - $999 $1,000+ 201% - 250% 50% 80% 251% - 300% 30% 60% "
-        "Uninsured 201% - 250% 80% 251% - 300% 60%"
+        "Insured $1 - $999 $1,000+ 201% - 250% 50% 80% 251% - 300% 60% Uninsured 201% - 250% 80%"
     )
-    assert not tiers_split_by_balance(quote, balance_tiers(("200", "250", 80), ("250", "300", 60)))
+    tiers = balance_tiers(("200", "250", 80), ("250", "300", 60))
+    assert tiers_split_by_balance(quote, tiers)
 
 
 _MISREAD_TIER_SHEETS = [
