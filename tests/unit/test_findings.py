@@ -178,9 +178,31 @@ def test_a_finding_on_another_quote_is_a_new_item_and_the_newest_per_field_wins(
         # The sheet was rebuilt on other words, and an audit upheld a finding on those too.
         assert record_findings(session, {"229999": {TIERS: newer, FREE: older}}) == 2
         assert stored_findings(session, "229999") == {TIERS: newer, FREE: older}
-        # Reading the older file again brings nothing back: its finding is already recorded.
+        # Reading the older file again re-asserts it: it differs from the newest, so it is newest.
+        assert record_findings(session, {"229999": {TIERS: older}}) == 1
+        assert stored_findings(session, "229999") == {TIERS: older, FREE: older}
         assert record_findings(session, {"229999": {TIERS: older}}) == 0
-        assert stored_findings(session, "229999")[TIERS] == newer
+        assert len(repo.review_items_of_kind(session, "229999", AUDIT_FINDING)) == 4
+
+
+def test_a_finding_that_now_holds_on_the_same_quote_is_recorded_and_wins():
+    with session_scope(make_atlas()) as session:
+        assert record_findings(session, {"229999": {TIERS: finding()}}) == 1
+        # The audit revised its finding on the same words: it now holds the sheet.
+        assert record_findings(session, {"229999": {TIERS: finding(hold=True)}}) == 1
+        assert stored_findings(session, "229999") == {TIERS: finding(hold=True)}
+        assert record_findings(session, {"229999": {TIERS: finding(hold=True)}}) == 0
+        items = repo.review_items_of_kind(session, "229999", AUDIT_FINDING)
+        assert [item.detail["hold"] for item in items] == [False, True]
+
+
+def test_a_finding_reworded_on_the_same_quote_is_recorded_and_wins():
+    with session_scope(make_atlas()) as session:
+        assert record_findings(session, {"229999": {TIERS: finding()}}) == 1
+        assert record_findings(session, {"229999": {TIERS: finding(reason=OFF_BY_ONE)}}) == 1
+        assert stored_findings(session, "229999")[TIERS].reason == OFF_BY_ONE
+        assert record_findings(session, {"229999": {TIERS: finding(reason=OFF_BY_ONE)}}) == 0
+        assert len(repo.review_items_of_kind(session, "229999", AUDIT_FINDING)) == 2
 
 
 def test_a_stored_finding_is_its_hospitals_whatever_the_status_of_its_item():

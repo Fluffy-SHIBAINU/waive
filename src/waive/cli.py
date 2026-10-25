@@ -369,8 +369,9 @@ def atlas_record_findings(
         "data/atlas-audit/_findings.json)",
     ),
 ) -> None:
-    """Keep the upheld audit findings with their hospitals: one resolved audit_finding item for
-    each (CCN, field, quote) not recorded before, so a rerun records nothing. Every later
+    """Keep the upheld audit findings with their hospitals: a resolved audit_finding item for
+    each finding that is not already its hospital's newest on that field, so a rerun records
+    nothing and a revised finding is recorded and wins. Every later
     verification of those sheets reads them (a build, `waive atlas recheck` and `--withdraw`, the
     admin's Confirm website), and rejects a field for as long as it quotes the words its finding
     was upheld on. Run `waive atlas recheck --withdraw` next to take the fields off the sheets
@@ -380,7 +381,12 @@ def atlas_record_findings(
     if not path.exists():
         typer.echo(f"no audit findings file at {path}; nothing recorded")
         raise typer.Exit(code=1)
-    findings = load_findings(path)
+    try:
+        findings = load_findings(path)
+    except (OSError, ValueError) as error:
+        # A damaged file must not quietly mean "no findings", nor end in a traceback.
+        typer.echo(f"cannot read the audit findings file {path}: {' '.join(str(error).split())}")
+        raise typer.Exit(code=1) from None
     with session_scope(_engine(settings)) as session:
         recorded = record_findings(session, findings)
     typer.echo(f"recorded {recorded} audit findings from {path}")

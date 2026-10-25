@@ -106,7 +106,7 @@ def load_findings(path: Path) -> dict[str, dict[str, Finding]]:
         return {}
     rows = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(rows, list):
-        raise ValueError(f"{path}: expected a list of findings")
+        raise ValueError(f"expected a JSON list of findings, not {type(rows).__name__}")
     found: dict[str, dict[str, Finding]] = {}
     for index, row in enumerate(rows, start=1):
         parsed = _parsed(row)
@@ -121,28 +121,25 @@ def load_findings(path: Path) -> dict[str, dict[str, Finding]]:
 
 
 def record_findings(session: Session, findings: Mapping[str, Mapping[str, Finding]]) -> int:
-    """Keep the upheld findings (`load_findings`) with their hospitals, one resolved
-    `audit_finding` item per (CCN, field, quote), so every path that verifies a stored sheet finds
-    them wherever it runs. A finding is a settled decision, not work for the admin queue, so its
-    item is resolved and appears in no list of open items. A finding already recorded for the same
-    CCN, field and quote gets no new item, which makes a rerun record nothing; a finding on
-    another quote is a new item. Hospitals with no sheet get theirs too. Returns how many items
-    were recorded."""
+    """Keep the upheld findings (`load_findings`) with their hospitals as resolved `audit_finding`
+    items, so every path that verifies a stored sheet finds them wherever it runs. A finding is a
+    settled decision, not work for the admin queue, so its item is resolved and appears in no list
+    of open items. A finding gets a new item unless it is already the hospital's newest finding
+    on that field (`stored_findings`), whole: a rerun of the same file records nothing, a revised
+    finding (another quote, or the same quote with another `hold` or reason) is recorded and wins
+    as the newest, and an older file read again re-asserts its findings the same way. Hospitals
+    with no sheet get theirs too. Returns how many items were recorded."""
     recorded = 0
     for ccn, by_field in findings.items():
-        known = {
-            (item.detail.get("field"), item.detail.get("quote_sha256"))
-            for item in repo.review_items_of_kind(session, ccn, AUDIT_FINDING)
-            if isinstance(item.detail, Mapping)
-        }
+        newest = stored_findings(session, ccn)
         for field, finding in by_field.items():
-            if (field, finding.quote_sha256) in known:
+            if newest.get(field) == finding:
                 continue
             item = repo.add_review_item(
                 session, ccn, AUDIT_FINDING, {"field": field, **asdict(finding)}
             )
             repo.set_review_status(session, item.id, "resolved")
-            known.add((field, finding.quote_sha256))
+            newest[field] = finding
             recorded += 1
     return recorded
 

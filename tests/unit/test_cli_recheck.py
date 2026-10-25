@@ -189,6 +189,18 @@ def test_record_findings_reads_the_settings_file_and_refuses_a_missing_one(
     assert f"no audit findings file at {missing}" in " ".join(result.output.split())
 
 
+def test_a_damaged_findings_file_is_a_one_line_error(atlas, tmp_path):
+    damaged = tmp_path / "damaged.json"
+    damaged.write_text('[{"ccn": "220031"', encoding="utf-8")
+    result = CliRunner().invoke(app, ["atlas", "record-findings", "--file", str(damaged)])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)  # no traceback
+    [line] = result.output.strip().splitlines()
+    assert line.startswith(f"cannot read the audit findings file {damaged}: ")
+    with session_scope(atlas) as session:
+        assert repo.review_items_of_kind(session, "220031", "audit_finding") == []
+
+
 def test_the_findings_path_is_a_setting(monkeypatch, tmp_path):
     from pathlib import Path
 

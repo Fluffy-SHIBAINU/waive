@@ -8,7 +8,8 @@ hash is ever typed by hand. An entry whose field the latest version does not car
 pinned and is dropped from the file. An entry that already has its hash is never re-pointed: the
 finding was upheld on those words, and a rebuild that quotes other words is judged afresh; the
 script only says whether the latest version still quotes them. The atlas is opened read-only
-(SQLite `immutable=1`). No model call, no network.
+(SQLite `mode=ro`, as audit_rules_check.copy_atlas opens it, so versions still in its
+write-ahead log are read too). No model call, no network.
 
     uv run python scripts/write_audit_findings.py --db var/waive.db
     uv run waive atlas record-findings            # then store them with their hospitals
@@ -30,9 +31,9 @@ KEYS = ("ccn", *FINDING_FIELDS)
 
 
 def latest_sheets(db: Path, ccns: set[str]) -> dict[str, ProcedureSheet]:
-    """The latest stored version of each hospital's sheet, read from the atlas without writing to
-    it (no journal, no lock)."""
-    reader = sqlite3.connect(f"{db.resolve().as_uri()}?immutable=1", uri=True)
+    """The latest stored version of each hospital's sheet, read from a read-only connection to
+    the atlas: a writer may be at work on it, and its newest versions may still be in the WAL."""
+    reader = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
     try:
         sheets: dict[str, ProcedureSheet] = {}
         for ccn in sorted(ccns):
