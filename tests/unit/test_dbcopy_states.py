@@ -14,6 +14,7 @@ from sqlalchemy.exc import OperationalError
 from typer.testing import CliRunner
 
 from waive import cli, dbcopy
+from waive.atlas.eve_import import stored_ruling
 from waive.atlas.states import US_STATES
 from waive.cli import app
 from waive.db import (
@@ -508,6 +509,31 @@ def test_rows_are_diffed_and_only_the_differences_written(mac, vm):
     assert report.ccns == {"AK": (AK, AK_NEW)}
     assert report.target_only_hospitals == 1 and report.states == ("AK",)
     assert report.mode == "copy"
+
+
+def test_review_items_keep_the_sources_order_so_the_newest_ruling_still_wins(mac, vm):
+    def ruling(item_id, which, created_at, status="open"):
+        return ReviewItemRow(
+            id=item_id,
+            ccn=AK,
+            kind="owner_ruling",
+            detail={"ruling": which},
+            status=status,
+            created_at=created_at,
+        )
+
+    with session_scope(mac) as session:
+        session.add_all([ruling(9, "old", VM_DAY), ruling(10, "new", MAC_DAY)])
+    with session_scope(vm) as session:  # the old one resolved there, the new one the same
+        session.add_all([ruling(7, "old", VM_DAY, "resolved"), ruling(8, "new", MAC_DAY)])
+    report = copy_states(mac, vm, ["AK"])
+    with session_scope(vm) as session:
+        assert stored_ruling(session, AK) == {"ruling": "new"}  # the newest by id, as in the source
+    rulings = "SELECT detail, status FROM review_items WHERE kind = 'owner_ruling' ORDER BY id"
+    assert raw(vm, rulings) == raw(mac, rulings)
+    # The new ruling was alike on both sides, but follows an item that changed: it is written
+    # again after it, in the source's order.
+    assert report.diff["review_items"][AK] == RowDiff(1, 3, 2, kept=1, rewritten=1)
 
 
 def test_a_second_copy_changes_nothing(mac, vm):

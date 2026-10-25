@@ -408,13 +408,15 @@ class StateGuardError(RuntimeError):
 
 @dataclass(frozen=True)
 class RowDiff:
-    """One hospital's rows in one table: alike on both sides, only in the source (inserted), only
-    in the target (deleted), and only in the target but kept (the live site's own items)."""
+    """One hospital's rows in one table: alike on both sides and left alone, only in the source
+    (inserted), only in the target (deleted), only in the target but kept (the live site's own
+    items), and alike but written again (deleted and inserted) to keep the source's order."""
 
     identical: int = 0
     source_only: int = 0
     target_only: int = 0
     kept: int = 0
+    rewritten: int = 0
 
 
 @dataclass(frozen=True)
@@ -499,6 +501,10 @@ class StateCopyReport:
         return {name: self._per_state(name, "identical") for name in STATE_REPLACED}
 
     @property
+    def rewritten(self) -> dict[str, dict[str, int]]:
+        return {name: self._per_state(name, "rewritten") for name in STATE_REPLACED}
+
+    @property
     def hospitals_updated(self) -> dict[str, int]:
         counts = dict.fromkeys(self.states, 0)
         for change in self.website_changes:
@@ -518,7 +524,9 @@ class StateCopyReport:
         touched = {change.ccn for change in self.website_changes} | set(self.hospitals_added)
         for per_ccn in self.diff.values():
             touched.update(
-                ccn for ccn, diff in per_ccn.items() if diff.source_only or diff.target_only
+                ccn
+                for ccn, diff in per_ccn.items()
+                if diff.source_only or diff.target_only or diff.rewritten
             )
         grouped: dict[str, list[str]] = {}
         for ccn in sorted(touched):
@@ -619,9 +627,10 @@ class _TableDiff:
     """One table's diff over the chosen hospitals, with the rows it writes."""
 
     per_ccn: dict[str, RowDiff]
-    inserts: list[dict[str, Any]]  # source rows, in source primary-key order
-    deletes: list[dict[str, Any]]  # target rows, as the plan read them
+    inserts: list[dict[str, Any]]  # source rows, in source primary-key order, rewrites included
+    deletes: list[dict[str, Any]]  # target rows only it has, as the plan read them
     kept: list[dict[str, Any]]  # target rows only it has and keeps (the live site's items)
+    rewrites: list[dict[str, Any]] = field(default_factory=list)  # target rows written again
 
 
 def _diff_rows(
@@ -629,30 +638,51 @@ def _diff_rows(
     source: list[dict[str, Any]],
     target: list[dict[str, Any]],
     kept: list[dict[str, Any]] | None = None,
+    keep_order: bool = False,
 ) -> _TableDiff:
-    """Match the target's rows to the source's by content, repeats counted."""
+    """Match the target's rows to the source's by content, repeats counted (both lists in
+    primary-key order). With `keep_order`, a hospital's rows the target has alike stay only while
+    they run in the source's order ahead of everything new: from the first row that differs on,
+    the source's rows are all inserted, alike ones written again, so the ids the target assigns
+    keep the source's order. Readers take the newest item of a kind by id (`stored_ruling`,
+    `stored_findings`): an older ruling inserted after a newer one kept would win."""
     content = _contents(table)
+    key = _by_key(table)
     waiting: dict[str, list[dict[str, Any]]] = {}
-    for row in source:
-        waiting.setdefault(content(row), []).append(row)
-    identical: Counter[str] = Counter()
-    deletes = []
     for row in target:
+        waiting.setdefault(content(row), []).append(row)
+    pairs = []
+    for row in source:
         alike = waiting.get(content(row))
-        if alike:
-            alike.pop(0)
-            identical[row["ccn"]] += 1
-        else:
-            deletes.append(row)
-    inserts = sorted((row for rows in waiting.values() for row in rows), key=_by_key(table))
+        pairs.append((row, alike.pop(0) if alike else None))
+    deletes = sorted((row for rows in waiting.values() for row in rows), key=key)
+    identical: Counter[str] = Counter()
+    rewritten: Counter[str] = Counter()
+    inserts, rewrites = [], []
+    last: dict[str, tuple[Any, ...]] = {}  # per hospital, the key of the last row left alone
+    broken: set[str] = set()  # hospitals whose rows are written from here on
+    for row, twin in pairs:
+        ccn = row["ccn"]
+        in_order = ccn not in broken and (ccn not in last or key(twin or row) > last[ccn])
+        if twin is not None and (not keep_order or in_order):
+            identical[ccn] += 1
+            last[ccn] = key(twin)
+            continue
+        inserts.append(row)
+        broken.add(ccn)
+        if twin is not None:
+            rewritten[ccn] += 1
+            rewrites.append(twin)
     added = Counter(row["ccn"] for row in inserts)
     gone = Counter(row["ccn"] for row in deletes)
     held = Counter(row["ccn"] for row in kept or [])
     per_ccn = {
-        ccn: RowDiff(identical[ccn], added[ccn], gone[ccn], held[ccn])
+        ccn: RowDiff(
+            identical[ccn], added[ccn] - rewritten[ccn], gone[ccn], held[ccn], rewritten[ccn]
+        )
         for ccn in sorted(set(identical) | set(added) | set(gone) | set(held))
     }
-    return _TableDiff(per_ccn, inserts, deletes, kept or [])
+    return _TableDiff(per_ccn, inserts, deletes, kept or [], rewrites)
 
 
 def _website(source: Mapping[str, Any], target: Mapping[str, Any]) -> WebsiteChange | None:
@@ -767,7 +797,7 @@ def _plan_states(
             source = [row for row in source if row["kind"] not in LIVE_REVIEW_KINDS]
             kept = [row for row in target if row["kind"] in LIVE_REVIEW_KINDS]
             target = [row for row in target if row["kind"] not in LIVE_REVIEW_KINDS]
-        diffs[name] = _diff_rows(tables[name], source, target, kept)
+        diffs[name] = _diff_rows(tables[name], source, target, kept, name == "review_items")
     target_only_sheets = tuple(
         TargetOnlySheet(row["ccn"], row["version"], row["status"], _stamp(row["created_at"]))
         for row in sorted(diffs["sheets"].deletes, key=lambda row: (row["ccn"], row["version"]))
@@ -886,8 +916,9 @@ def _apply_states(read: Connection, write: Connection, plan: _StatePlan, batch_s
         write.execute(insert(docs), batch)
 
     for name in STATE_REPLACED:
-        _delete_planned(write, tables[name], plan.tables[name].deletes)
-        written.update(row["ccn"] for row in plan.tables[name].deletes)
+        doomed = [*plan.tables[name].deletes, *plan.tables[name].rewrites]
+        _delete_planned(write, tables[name], doomed)
+        written.update(row["ccn"] for row in doomed)
     # Ids the target assigns come from its sequences: one left behind the table would collide.
     reset_sequences(write, [tables[name] for name in ASSIGNED_ID_TABLES], forward_only=True)
     for name in STATE_REPLACED:

@@ -1066,6 +1066,9 @@ def _print_state_copy(report: StateCopyReport) -> None:
             f"{name}: {total(report.identical[name])} identical, "
             f"{total(report.inserted[name])} inserted, {total(report.deleted[name])} deleted"
         )
+        again = total(report.rewritten[name])
+        if again:
+            line += f", {again} rewritten in the source's order"
         if name == "review_items":
             held = sum(diff.kept for diff in report.diff.get(name, {}).values())
             line += (
@@ -1099,7 +1102,9 @@ def _print_state_copy(report: StateCopyReport) -> None:
             for name in STATE_REPLACED:
                 diff = report.diff.get(name, {}).get(ccn, RowDiff())
                 part = f"{name} ={diff.identical} +{diff.source_only} -{diff.target_only}"
-                parts.append(part + (f" (kept {diff.kept})" if diff.kept else ""))
+                notes = [f"rewritten {diff.rewritten}"] if diff.rewritten else []
+                notes += [f"kept {diff.kept}"] if diff.kept else []
+                parts.append(part + (f" ({', '.join(notes)})" if notes else ""))
             typer.echo(f"  {ccn} {state}: {'; '.join(parts)}")
     for state, ccns in touched.items():
         changes = "; ".join(f"{name} {change(name, state)}" for name in STATE_REPLACED)
