@@ -59,11 +59,21 @@ from waive.cloud.cli import cloud_app
 from waive.config import Settings
 from waive.db import init_db, make_engine, session_scope
 from waive.dbcopy import (
+    EVE_STATES,
     EXCLUDED_TABLES,
+    SCOUTED_STATES,
+    STATE_LEFT_ALONE,
+    STATE_REPLACED,
+    DocumentConflict,
+    StateCopyReport,
+    StateGuardError,
+    StatesRefused,
     TargetNotEmpty,
     copy_database,
+    copy_states,
     mask_url,
     redact,
+    resolve_states,
     same_database,
 )
 from waive.demo import DEMO_DIR, forget_cases, reset_demo, seed_demo
@@ -824,6 +834,33 @@ def serve(
 
 db_app = typer.Typer(no_args_is_help=True, help="Database schema maintenance.")
 app.add_typer(db_app, name="db")
+TARGET_HELP = (
+    "Target database URL, e.g. postgresql+psycopg://USER:PASSWORD@HOST:5432/waive. "
+    "Prefer WAIVE_COPY_TO_URL: a password typed here stays in the shell history."
+)
+
+
+def _copy_target(settings: Settings, to: str | None) -> None:
+    """Print where a copy goes from and to, the target without its user or password. Exits 2
+    without a target, with one that is not a database URL, or with the local database itself."""
+    if not to:
+        typer.echo(
+            "No target database: set WAIVE_COPY_TO_URL (keeps the password out of the command "
+            "line) or pass --to URL."
+        )
+        raise typer.Exit(code=2)
+    try:
+        shown = mask_url(to)
+    except ArgumentError:
+        typer.echo(
+            "The target is not a database URL, e.g. postgresql+psycopg://USER:PASSWORD@HOST/DB"
+        )
+        raise typer.Exit(code=2) from None
+    if same_database(settings.database_url, to):
+        typer.echo(f"The target is the same database as the local one ({shown}).")
+        raise typer.Exit(code=2)
+    typer.echo(f"From {mask_url(settings.database_url)}")
+    typer.echo(f"To   {shown}")
 
 
 @db_app.command("purge")
@@ -853,13 +890,7 @@ def db_upgrade() -> None:
 
 @db_app.command("copy")
 def db_copy(
-    to: str | None = typer.Option(
-        None,
-        "--to",
-        envvar="WAIVE_COPY_TO_URL",
-        help="Target database URL, e.g. postgresql+psycopg://USER:PASSWORD@HOST:5432/waive. "
-        "Prefer WAIVE_COPY_TO_URL: a password typed here stays in the shell history.",
-    ),
+    to: str | None = typer.Option(None, "--to", envvar="WAIVE_COPY_TO_URL", help=TARGET_HELP),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Print what would be copied; write nothing"
     ),
@@ -876,24 +907,7 @@ def db_copy(
     # Plain echo, not the Rich console: URLs and driver messages print as they are, never read as
     # markup or wrapped mid-word.
     settings = Settings()
-    if not to:
-        typer.echo(
-            "No target database: set WAIVE_COPY_TO_URL (keeps the password out of the command "
-            "line) or pass --to URL."
-        )
-        raise typer.Exit(code=2)
-    try:
-        shown = mask_url(to)
-    except ArgumentError:
-        typer.echo(
-            "The target is not a database URL, e.g. postgresql+psycopg://USER:PASSWORD@HOST/DB"
-        )
-        raise typer.Exit(code=2) from None
-    if same_database(settings.database_url, to):
-        typer.echo(f"The target is the same database as the local one ({shown}).")
-        raise typer.Exit(code=2)
-    typer.echo(f"From {mask_url(settings.database_url)}")
-    typer.echo(f"To   {shown}")
+    _copy_target(settings, to)
     ledger = settings.ledger_path if settings.ledger_backend == "file" else None
     try:
         report = copy_database(
@@ -917,6 +931,101 @@ def db_copy(
         typer.echo("usage_events: no spend history found (no usage_events rows, no ledger file)")
     typer.echo(f"Not copied (personal data): {', '.join(sorted(EXCLUDED_TABLES))}")
     typer.echo("Dry run: nothing was written." if report.dry_run else "Done.")
+
+
+@db_app.command("copy-states")
+def db_copy_states(
+    states: str | None = typer.Option(
+        None, "--states", help="State codes, comma-separated, e.g. AK,AL,WY"
+    ),
+    eve_states: bool = typer.Option(
+        False,
+        "--eve-states",
+        help=f"Every state code but the nine scouted ones ({', '.join(sorted(SCOUTED_STATES))})",
+    ),
+    to: str | None = typer.Option(None, "--to", envvar="WAIVE_COPY_TO_URL", help=TARGET_HELP),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print what would change; write nothing"),
+) -> None:
+    """Make the target's atlas rows for the hospitals of the chosen states equal the local ones:
+    sheets, review items and document links replaced, websites updated, missing hospitals and
+    documents added. One transaction. Never the nine scouted states, whose master is the live
+    database, and never anything else the target holds: its other states, learning tables,
+    hospital ledger, spend history and personal data. Free."""
+    settings = Settings()
+    if (states is not None) == eve_states:
+        typer.echo("Name the states with --states AK,AL,... or --eve-states (one of the two).")
+        raise typer.Exit(code=2)
+    try:
+        chosen = resolve_states(EVE_STATES if eve_states else (states or "").split(","))
+    except StatesRefused as error:
+        typer.echo(f"Not copied: {error}.")
+        raise typer.Exit(code=2) from None
+    _copy_target(settings, to)
+    typer.echo(f"States ({len(chosen)}): {', '.join(chosen)}")
+    try:
+        report = copy_states(_engine(settings), make_engine(to), chosen, dry_run=dry_run)
+    except (StateGuardError, DocumentConflict) as error:
+        typer.echo(f"Not copied, nothing was written: {error}.")
+        raise typer.Exit(code=1) from None
+    except SQLAlchemyError as error:
+        typer.echo(f"Copy failed and no rows were written: {redact(str(error), to)}")
+        raise typer.Exit(code=1) from None
+    _print_state_copy(report)
+
+
+def _print_state_copy(report: StateCopyReport) -> None:
+    def total(counts: dict[str, int]) -> int:
+        return sum(counts.values())
+
+    def change(name: str, state: str | None = None) -> str:
+        if state is None:
+            return f"-{total(report.deleted[name])} +{total(report.inserted[name])}"
+        return f"-{report.deleted[name][state]} +{report.inserted[name][state]}"
+
+    updated, inserted = total(report.hospitals_updated), total(report.hospitals_inserted)
+    typer.echo(
+        f"hospitals: {updated} updated, {inserted} inserted (website fields only; the target "
+        "keeps its own registry fields)"
+    )
+    typer.echo(
+        f"source_docs: {report.documents_added} added, {report.documents_present} already present"
+    )
+    for name in STATE_REPLACED:
+        typer.echo(
+            f"{name}: {total(report.deleted[name])} deleted, {total(report.inserted[name])} inserted"
+        )
+    if report.review_kinds_deleted:
+        kinds = ", ".join(f"{kind} {rows}" for kind, rows in report.review_kinds_deleted.items())
+        typer.echo(f"review_items deleted by kind: {kinds}")
+    for state, ccns in report.ccns.items():
+        changes = "; ".join(f"{name} {change(name, state)}" for name in STATE_REPLACED)
+        typer.echo(
+            f"{state}: {len(ccns)} hospital(s); hospitals {report.hospitals_updated[state]} "
+            f"updated, {report.hospitals_inserted[state]} inserted; {changes}"
+        )
+        typer.echo(f"{state} CCNs: {', '.join(ccns)}")
+    unchanged = [state for state in report.states if state not in report.ccns]
+    if unchanged:
+        typer.echo(f"No change ({len(unchanged)}): {', '.join(unchanged)}")
+    typer.echo(
+        f"Left as they are: {report.target_only} target hospital(s) in these states that the "
+        "source lacks, and their rows"
+    )
+    typer.echo(
+        f"Not touched: the nine scouted states ({', '.join(sorted(SCOUTED_STATES))}); "
+        f"{', '.join(sorted(STATE_LEFT_ALONE | {'usage_events'}))}; personal data "
+        f"({', '.join(sorted(EXCLUDED_TABLES))})"
+    )
+    typer.echo("Dry run: nothing was written." if report.dry_run else "Done.")
+    typer.echo(
+        f"{'Would copy' if report.dry_run else 'Copied'} {report.touched} hospital(s) in "
+        f"{len(report.ccns)} of {len(report.states)} state(s): "
+        + ", ".join(
+            f"{name} {change(name)}" for name in ("sheets", "review_items", "hospital_sources")
+        )
+        + f", {report.documents_added} document(s) added, {updated} hospital(s) updated, "
+        f"{inserted} inserted."
+    )
 
 
 demo_app = typer.Typer(no_args_is_help=True, help="Demo data.")
