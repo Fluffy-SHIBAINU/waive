@@ -8,10 +8,10 @@ keeps everything else it has. It never writes the nine states the live site scou
 import json
 import re
 from collections import Counter
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, field, fields
-from datetime import UTC
+from dataclasses import dataclass, field, fields, replace
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -29,11 +29,13 @@ from sqlalchemy import (
     inspect,
     select,
     text,
+    tuple_,
     update,
 )
 from sqlalchemy.engine import URL, Connection, Engine, make_url
 from sqlalchemy.exc import ArgumentError
 
+from waive.atlas.discover import CONFIRMED_CONFIDENCE
 from waive.atlas.states import US_STATES
 from waive.db import Base, UsageEventRow, init_db
 from waive.governor import UsageEvent
@@ -116,16 +118,23 @@ def mask_url(url: str) -> str:
 
 
 def redact(message: str, url: str) -> str:
-    """`message` with `url` and its password, as typed and as decoded, replaced by ***. For
-    printing an error a driver raised."""
-    secrets = {url}
-    typed = re.search(r"//[^/@:]*:([^@/]*)@", url)
+    """`message` with `url`, its password and its user name, each as typed and as decoded,
+    replaced by ***. For printing an error a driver raised: psycopg names the user in a failed
+    login ('password authentication failed for user "copier"'). The user name goes only where
+    it stands as a whole word, so a database or host name that contains it stays readable."""
+    secrets, users = {url}, set()
+    typed = re.search(r"//([^/@:]*)(?::([^@/]*))?@", url)
     if typed:
-        secrets.add(typed.group(1))
+        users.add(typed.group(1))
+        secrets.add(typed.group(2) or "")
     with suppress(ArgumentError):
-        secrets.add(make_url(url).password or "")
+        parsed = make_url(url)
+        secrets.add(parsed.password or "")
+        users.add(parsed.username or "")
     for secret in sorted(filter(None, secrets), key=len, reverse=True):
         message = message.replace(secret, "***")
+    for user in sorted(filter(None, users), key=len, reverse=True):
+        message = re.sub(rf"(?<![\w.+-]){re.escape(user)}(?![\w.+-])", "***", message)
     return message
 
 
@@ -169,11 +178,17 @@ def read_ledger(path: Path) -> list[dict[str, str]]:
     return events
 
 
-def reset_sequences(connection: Connection, tables: Iterable[Table]) -> list[str]:
+def reset_sequences(
+    connection: Connection, tables: Iterable[Table], *, forward_only: bool = False
+) -> list[str]:
     """On PostgreSQL, move each integer primary key's sequence past the highest id in its table:
     rows inserted with their own ids leave the sequence behind, and the app's next insert would
     collide with one. Returns the statements run; none elsewhere, as SQLite takes the next id
-    from the table itself."""
+    from the table itself.
+
+    `forward_only`, for a database the app is writing to: a sequence already past the table's
+    highest id stays where it is, since the ids between may belong to rows another session has
+    not committed yet."""
     if connection.dialect.name != "postgresql":
         return []
     quote = connection.dialect.identifier_preparer.quote
@@ -183,10 +198,12 @@ def reset_sequences(connection: Connection, tables: Iterable[Table]) -> list[str
         if len(keys) != 1 or not isinstance(keys[0].type, Integer):
             continue  # text and composite keys have no sequence
         name, column = table.name, keys[0].name  # our own metadata, not input
-        statements.append(
-            f"SELECT setval(pg_get_serial_sequence('{name}', '{column}'), "
-            f"COALESCE((SELECT MAX({quote(column)}) FROM {quote(name)}), 0) + 1, false)"
-        )
+        sequence = f"pg_get_serial_sequence('{name}', '{column}')"
+        after_table = f"COALESCE((SELECT MAX({quote(column)}) FROM {quote(name)}), 0) + 1"
+        if forward_only:
+            after_sequence = f"COALESCE(pg_sequence_last_value({sequence}::regclass), 0) + 1"
+            after_table = f"GREATEST({after_table}, {after_sequence})"
+        statements.append(f"SELECT setval({sequence}, {after_table}, false)")
     for statement in statements:
         connection.execute(text(statement))
     return statements
@@ -325,7 +342,8 @@ def copy_database(
 SCOUTED_STATES = frozenset({"CA", "NY", "TX", "FL", "PA", "IL", "OH", "MA", "NJ"})
 # The other 41 states and DC, whose sheets the Eve waive-agent drafted on this Mac (task 7.12).
 EVE_STATES = tuple(sorted(set(US_STATES) - SCOUTED_STATES))
-# Replaced per hospital: the target's rows for a chosen hospital go, the source's arrive.
+# Diffed per hospital: rows only the source has are inserted, rows only the target has deleted,
+# rows alike on both sides left where they are.
 STATE_REPLACED = ("hospital_sources", "sheets", "review_items")
 # What `copy_states` writes, parents first. Hospitals are updated or added and never deleted;
 # documents are added and never replaced or deleted.
@@ -339,12 +357,34 @@ STATE_LEFT_ALONE = COPIED_TABLES - set(STATE_TABLES)
 # confirm and reject, import-eve's websites. The rest is the CMS registry, which each database
 # seeds for itself.
 HOSPITAL_ATLAS_FIELDS = ("website_domain", "domain_confidence")
+# Review items the live site files itself from what its readers do (learning/triage.py,
+# learning/evidence.py, learning/scoreboard.py, cases/service.py): the target's are never
+# deleted and the source's never copied. Every other kind is the atlas pipeline's.
+LIVE_REVIEW_KINDS = frozenset(
+    {"rescout_request", "accountability_flag", "priority_recheck", "scout_request"}
+)
+# The tables whose integer ids the target assigns; their sequences move before the inserts.
+ASSIGNED_ID_TABLES = ("sheets", "review_items")
 # Values per `IN (...)` list: SQLite's oldest limit is 999 parameters a statement.
 IN_LIST = 500
+# What a state copy does with its writes: none, made and rolled back, or committed.
+DRY_RUN, REHEARSAL, COPY = "dry run", "rehearsal", "copy"
+KEPT_CONFIRMED = "confirmed on the target"
+KEPT_NO_VALUE = "the source has no value"
 
 
 class StatesRefused(ValueError):
     """The states asked for cannot be copied: none, an unknown code, or a scouted state."""
+
+
+class SourceRefused(ValueError):
+    """The source is not a SQLite file. A state copy reads this machine's atlas, never another
+    server: pointed at the live database as its source, it would copy that database backwards."""
+
+
+class SchemaMismatch(RuntimeError):
+    """The target lacks tables or columns the models define. A state copy never changes a
+    schema: the image that has them is deployed there first."""
 
 
 class DocumentConflict(RuntimeError):
@@ -352,26 +392,138 @@ class DocumentConflict(RuntimeError):
     by neither database."""
 
 
+class TargetOnlySheets(RuntimeError):
+    """The target holds sheet versions a chosen hospital's source lacks: built there, so
+    replacing them has to be asked for."""
+
+
+class TargetChanged(RuntimeError):
+    """A row the plan read was gone when the copy came to delete it: something else is writing
+    the target. Nothing is committed."""
+
+
 class StateGuardError(RuntimeError):
     """A write would reach a hospital outside the chosen states. Nothing is committed."""
 
 
 @dataclass(frozen=True)
+class RowDiff:
+    """One hospital's rows in one table: alike on both sides, only in the source (inserted), only
+    in the target (deleted), and only in the target but kept (the live site's own items)."""
+
+    identical: int = 0
+    source_only: int = 0
+    target_only: int = 0
+    kept: int = 0
+
+
+@dataclass(frozen=True)
+class WebsiteChange:
+    """A hospital's website on the target (old) and in the source (new). `reason` says why the
+    target's was kept; empty when the source's is written."""
+
+    ccn: str
+    old_domain: str | None
+    old_confidence: float | None
+    new_domain: str | None
+    new_confidence: float | None
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class TargetOnlyItem:
+    """A review item only the target has, deleted by the copy or, the live site's own, kept."""
+
+    ccn: str
+    kind: str
+    status: str
+    created_at: str  # ISO 8601, UTC
+    kept: bool = False
+
+
+@dataclass(frozen=True)
+class TargetOnlySheet:
+    """A sheet version only the target has: none of the source's versions of that hospital is
+    the same row."""
+
+    ccn: str
+    version: int
+    status: str
+    created_at: str  # ISO 8601, UTC
+
+
+@dataclass(frozen=True)
 class StateCopyReport:
-    """What a state copy changed in the target, or in a dry run what it would change. Every
-    per-state count has every chosen state, zeros included."""
+    """What a state copy changed in the target, what a rehearsal changed and rolled back, or
+    what a dry run would change. Every per-state count has every chosen state, zeros included."""
 
     states: tuple[str, ...]
-    deleted: dict[str, dict[str, int]]  # STATE_REPLACED table -> state -> target rows removed
-    inserted: dict[str, dict[str, int]]  # STATE_REPLACED table -> state -> source rows added
-    hospitals_updated: dict[str, int]  # state -> target hospitals whose atlas fields changed
-    hospitals_inserted: dict[str, int]  # state -> hospitals the target lacked
-    documents_added: int
-    documents_present: int  # linked documents the target already held, same id and hash
-    ccns: dict[str, tuple[str, ...]]  # state -> CCNs whose target rows changed; changed states only
-    review_kinds_deleted: dict[str, int] = field(default_factory=dict)  # kind -> target items
-    target_only: int = 0  # target hospitals in the chosen states the source lacks: left as is
-    dry_run: bool = False
+    state_of: dict[str, str] = field(default_factory=dict)  # source CCN -> state
+    diff: dict[str, dict[str, RowDiff]] = field(default_factory=dict)  # table -> CCN -> diff
+    website_changes: tuple[WebsiteChange, ...] = ()
+    websites_kept: tuple[WebsiteChange, ...] = ()
+    hospitals_added: tuple[str, ...] = ()
+    documents_added: int = 0
+    documents_present: int = 0  # linked documents the target already held, same id and hash
+    target_only_items: tuple[TargetOnlyItem, ...] = ()
+    target_only_sheets: tuple[TargetOnlySheet, ...] = ()
+    allow_target_only_sheets: bool = False
+    source_live_items: int = 0  # the source's own live-site review items, never copied
+    newly_public: tuple[str, ...] = ()  # newest version published here, not on the target
+    no_longer_public: tuple[str, ...] = ()  # newest version published on the target, not here
+    target_only_hospitals: int = 0  # target hospitals in the states the source lacks
+    target_extra_columns: tuple[str, ...] = ()  # in the target's schema, not in the models
+    mode: str = COPY
+
+    @property
+    def refuses(self) -> bool:
+        """Whether a real run stops at the sheets only the target holds."""
+        return bool(self.target_only_sheets) and not self.allow_target_only_sheets
+
+    def _per_state(self, table: str, count: str) -> dict[str, int]:
+        counts = dict.fromkeys(self.states, 0)
+        for ccn, diff in self.diff.get(table, {}).items():
+            counts[self.state_of[ccn]] += getattr(diff, count)
+        return counts
+
+    @property
+    def inserted(self) -> dict[str, dict[str, int]]:
+        return {name: self._per_state(name, "source_only") for name in STATE_REPLACED}
+
+    @property
+    def deleted(self) -> dict[str, dict[str, int]]:
+        return {name: self._per_state(name, "target_only") for name in STATE_REPLACED}
+
+    @property
+    def identical(self) -> dict[str, dict[str, int]]:
+        return {name: self._per_state(name, "identical") for name in STATE_REPLACED}
+
+    @property
+    def hospitals_updated(self) -> dict[str, int]:
+        counts = dict.fromkeys(self.states, 0)
+        for change in self.website_changes:
+            counts[self.state_of[change.ccn]] += 1
+        return counts
+
+    @property
+    def hospitals_inserted(self) -> dict[str, int]:
+        counts = dict.fromkeys(self.states, 0)
+        for ccn in self.hospitals_added:
+            counts[self.state_of[ccn]] += 1
+        return counts
+
+    @property
+    def ccns(self) -> dict[str, tuple[str, ...]]:
+        """The CCNs whose target rows change, by state; states without one are left out."""
+        touched = {change.ccn for change in self.website_changes} | set(self.hospitals_added)
+        for per_ccn in self.diff.values():
+            touched.update(
+                ccn for ccn, diff in per_ccn.items() if diff.source_only or diff.target_only
+            )
+        grouped: dict[str, list[str]] = {}
+        for ccn in sorted(touched):
+            grouped.setdefault(self.state_of[ccn], []).append(ccn)
+        return {state: tuple(grouped[state]) for state in self.states if state in grouped}
 
     @property
     def touched(self) -> int:
@@ -410,30 +562,23 @@ def _assigned_key(table: Table) -> str | None:
     return None
 
 
-def _source_rows(connection: Connection, table: Table, ccns: Sequence[str]) -> list[dict[str, Any]]:
-    """The source's rows of `table` for these hospitals, in primary-key order: the target assigns
-    new ids in the source's order."""
+def _by_key(table: Table) -> Callable[[Mapping[str, Any]], tuple[Any, ...]]:
+    names = [column.name for column in table.primary_key.columns]
+    return lambda row: tuple(row[name] for name in names)
+
+
+def _rows_for(connection: Connection, table: Table, ccns: Sequence[str]) -> list[dict[str, Any]]:
+    """`table`'s rows for these hospitals, in primary-key order."""
     found: list[dict[str, Any]] = []
     for chunk in _chunks(ccns):
         query = select(table).where(table.c.ccn.in_(chunk))
         found.extend(dict(row) for row in connection.execute(query).mappings())
-    keys = [column.name for column in table.primary_key.columns]
-    return sorted(found, key=lambda row: tuple(row[key] for key in keys))
+    return sorted(found, key=_by_key(table))
 
 
-def _counted(
-    connection: Connection, table: Table, column: str, ccns: Sequence[str]
-) -> dict[Any, int]:
-    """Rows of `table` for these hospitals, counted by `column`."""
-    counts: Counter[Any] = Counter()
-    for chunk in _chunks(ccns):
-        query = (
-            select(table.c[column], func.count())
-            .where(table.c.ccn.in_(chunk))
-            .group_by(table.c[column])
-        )
-        counts.update(dict(connection.execute(query).all()))
-    return dict(counts)
+def _source_rows(connection: Connection, table: Table, ccns: Sequence[str]) -> list[dict[str, Any]]:
+    """The source's rows: the target assigns new ids in the source's primary-key order."""
+    return _rows_for(connection, table, ccns)
 
 
 def _hashes(connection: Connection, ids: Sequence[str]) -> dict[str, str]:
@@ -445,33 +590,136 @@ def _hashes(connection: Connection, ids: Sequence[str]) -> dict[str, str]:
     return found
 
 
+def _stamp(value: Any) -> str:
+    """A value as the row comparison and the report write it: timestamps in UTC."""
+    if isinstance(value, datetime):
+        moment = value if value.tzinfo else value.replace(tzinfo=UTC)
+        return moment.astimezone(UTC).isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    return str(value)
+
+
+def _contents(table: Table) -> Callable[[Mapping[str, Any]], str]:
+    """A row's content, whatever its database: its own integer id left out, text as PostgreSQL
+    keeps it, timestamps in UTC, JSON with its keys sorted. Two rows alike are the same row."""
+    texts, stamps = _portable_columns(table)
+    assigned = _assigned_key(table)
+
+    def content(row: Mapping[str, Any]) -> str:
+        values = _portable(row, texts, stamps)
+        values.pop(assigned, None)
+        return json.dumps(values, sort_keys=True, default=_stamp)
+
+    return content
+
+
+@dataclass
+class _TableDiff:
+    """One table's diff over the chosen hospitals, with the rows it writes."""
+
+    per_ccn: dict[str, RowDiff]
+    inserts: list[dict[str, Any]]  # source rows, in source primary-key order
+    deletes: list[dict[str, Any]]  # target rows, as the plan read them
+    kept: list[dict[str, Any]]  # target rows only it has and keeps (the live site's items)
+
+
+def _diff_rows(
+    table: Table,
+    source: list[dict[str, Any]],
+    target: list[dict[str, Any]],
+    kept: list[dict[str, Any]] | None = None,
+) -> _TableDiff:
+    """Match the target's rows to the source's by content, repeats counted."""
+    content = _contents(table)
+    waiting: dict[str, list[dict[str, Any]]] = {}
+    for row in source:
+        waiting.setdefault(content(row), []).append(row)
+    identical: Counter[str] = Counter()
+    deletes = []
+    for row in target:
+        alike = waiting.get(content(row))
+        if alike:
+            alike.pop(0)
+            identical[row["ccn"]] += 1
+        else:
+            deletes.append(row)
+    inserts = sorted((row for rows in waiting.values() for row in rows), key=_by_key(table))
+    added = Counter(row["ccn"] for row in inserts)
+    gone = Counter(row["ccn"] for row in deletes)
+    held = Counter(row["ccn"] for row in kept or [])
+    per_ccn = {
+        ccn: RowDiff(identical[ccn], added[ccn], gone[ccn], held[ccn])
+        for ccn in sorted(set(identical) | set(added) | set(gone) | set(held))
+    }
+    return _TableDiff(per_ccn, inserts, deletes, kept or [])
+
+
+def _website(source: Mapping[str, Any], target: Mapping[str, Any]) -> WebsiteChange | None:
+    """The website change the source would make on the target, `reason` set when it is kept:
+    a domain an admin confirmed there (confidence 1.0) is never changed or lowered, and a value
+    the target has is never blanked. None when both sides agree."""
+    old = tuple(target[name] for name in HOSPITAL_ATLAS_FIELDS)
+    new = tuple(source[name] for name in HOSPITAL_ATLAS_FIELDS)
+    if old == new:
+        return None
+    change = WebsiteChange(source["ccn"], *old, *new)
+    if target["domain_confidence"] == CONFIRMED_CONFIDENCE:
+        return replace(change, reason=KEPT_CONFIRMED)
+    if any(value is None and had is not None for had, value in zip(old, new, strict=True)):
+        return replace(change, reason=KEPT_NO_VALUE)
+    return change
+
+
+def _public(sheets: list[dict[str, Any]]) -> set[str]:
+    """The hospitals whose newest sheet version is published (repo.published_sheet)."""
+    newest: dict[str, dict[str, Any]] = {}
+    for row in sheets:
+        if row["ccn"] not in newest or row["version"] > newest[row["ccn"]]["version"]:
+            newest[row["ccn"]] = row
+    return {ccn for ccn, row in newest.items() if row["status"] == "published"}
+
+
+def _schema(write: Connection) -> tuple[str, ...]:
+    """The target's columns the models lack. Refuses a target that lacks a table or a column
+    the copy writes: it never adds one (`init_db` is the deployed image's job)."""
+    inspector = inspect(write)
+    present = set(inspector.get_table_names())
+    missing: list[str] = []
+    extra: list[str] = []
+    for name in STATE_TABLES:
+        if name not in present:
+            missing.append(name)
+            continue
+        model = Base.metadata.tables[name]
+        have = {column["name"] for column in inspector.get_columns(name)}
+        missing.extend(
+            f"{name}.{column.name}" for column in model.columns if column.name not in have
+        )
+        extra.extend(f"{name}.{column}" for column in sorted(have - set(model.columns.keys())))
+    if missing:
+        raise SchemaMismatch(f"the target lacks {', '.join(missing)}: deploy the image first")
+    return tuple(extra)
+
+
 @dataclass
 class _StatePlan:
-    """What a state copy reads before it writes anything."""
+    """Everything a state copy reads before it writes anything, and the writes it decided."""
 
     states: tuple[str, ...]
     state_of: dict[str, str]  # source CCN -> state
     hospital_inserts: list[dict[str, Any]]
     hospital_updates: list[dict[str, Any]]
     documents_to_add: list[str]
-    documents_present: int
-    rows: dict[str, list[dict[str, Any]]]  # STATE_REPLACED table -> source rows
-    target_counts: dict[str, dict[str, int]]  # STATE_REPLACED table -> CCN -> target rows
-    review_kinds: dict[str, int]
-    target_only: int
-
-    def by_state(self) -> dict[str, list[str]]:
-        grouped: dict[str, list[str]] = {state: [] for state in self.states}
-        for ccn in sorted(self.state_of):
-            grouped[self.state_of[ccn]].append(ccn)
-        return grouped
+    tables: dict[str, _TableDiff]
+    report: StateCopyReport
 
 
 def _plan_states(
-    read: Connection, write: Connection, states: tuple[str, ...], present: set[str]
+    read: Connection, write: Connection, states: tuple[str, ...], allow_target_only_sheets: bool
 ) -> _StatePlan:
-    """Read both databases and decide every write, refusing before any is made. A table the
-    target lacks (a dry run against an empty database) counts as empty."""
+    """Read both databases and decide every write, refusing before any is made."""
+    extra = _schema(write)
     tables = Base.metadata.tables
     hospitals = tables["hospitals"]
     ordered = select(hospitals).where(hospitals.c.state.in_(states)).order_by(hospitals.c.ccn)
@@ -479,17 +727,9 @@ def _plan_states(
     state_of = {row["ccn"]: row["state"] for row in source_hospitals}
     ccns = sorted(state_of)
 
-    def target(name: str) -> bool:
-        return name in present
-
-    current: dict[str, dict[str, Any]] = {}
-    target_only = 0
-    if target("hospitals"):
-        for chunk in _chunks(ccns):
-            query = select(hospitals).where(hospitals.c.ccn.in_(chunk))
-            current.update({row["ccn"]: dict(row) for row in write.execute(query).mappings()})
-        in_states = select(hospitals.c.ccn).where(hospitals.c.state.in_(states))
-        target_only = len(set(write.scalars(in_states)) - set(state_of))
+    current = {row["ccn"]: row for row in _rows_for(write, hospitals, ccns)}
+    in_states = select(hospitals.c.ccn).where(hospitals.c.state.in_(states))
+    target_only_hospitals = len(set(write.scalars(in_states)) - set(state_of))
     elsewhere = sorted(
         f"{ccn} ({row['state']} there, {state_of[ccn]} here)"
         for ccn, row in current.items()
@@ -501,26 +741,50 @@ def _plan_states(
             f"{', '.join(elsewhere[:20])}"
         )
     inserts = [row for row in source_hospitals if row["ccn"] not in current]
-    updates = [
-        {"ccn": row["ccn"], "updated_at": row["updated_at"]}
-        | {name: row[name] for name in HOSPITAL_ATLAS_FIELDS}
+    websites = [
+        found
         for row in source_hospitals
-        if row["ccn"] in current
-        and any(row[name] != current[row["ccn"]][name] for name in HOSPITAL_ATLAS_FIELDS)
+        if row["ccn"] in current and (found := _website(row, current[row["ccn"]])) is not None
+    ]
+    changes = tuple(change for change in websites if not change.reason)
+    by_ccn = {row["ccn"]: row for row in source_hospitals}
+    updates = [
+        {"ccn": change.ccn, "updated_at": by_ccn[change.ccn]["updated_at"]}
+        | {name: by_ccn[change.ccn][name] for name in HOSPITAL_ATLAS_FIELDS}
+        for change in changes
     ]
 
-    rows = {name: _source_rows(read, tables[name], ccns) for name in STATE_REPLACED}
-    target_counts = {
-        name: _counted(write, tables[name], "ccn", ccns) if target(name) else {}
-        for name in STATE_REPLACED
-    }
-    review_kinds = (
-        _counted(write, tables["review_items"], "kind", ccns) if target("review_items") else {}
+    diffs: dict[str, _TableDiff] = {}
+    read_source: dict[str, list[dict[str, Any]]] = {}
+    read_target: dict[str, list[dict[str, Any]]] = {}
+    source_live = 0
+    for name in STATE_REPLACED:
+        source = read_source[name] = _source_rows(read, tables[name], ccns)
+        target = read_target[name] = _rows_for(write, tables[name], ccns)
+        kept: list[dict[str, Any]] = []
+        if name == "review_items":
+            source_live = sum(row["kind"] in LIVE_REVIEW_KINDS for row in source)
+            source = [row for row in source if row["kind"] not in LIVE_REVIEW_KINDS]
+            kept = [row for row in target if row["kind"] in LIVE_REVIEW_KINDS]
+            target = [row for row in target if row["kind"] not in LIVE_REVIEW_KINDS]
+        diffs[name] = _diff_rows(tables[name], source, target, kept)
+    target_only_sheets = tuple(
+        TargetOnlySheet(row["ccn"], row["version"], row["status"], _stamp(row["created_at"]))
+        for row in sorted(diffs["sheets"].deletes, key=lambda row: (row["ccn"], row["version"]))
     )
+    items = [(row, False) for row in diffs["review_items"].deletes]
+    items += [(row, True) for row in diffs["review_items"].kept]
+    target_only_items = tuple(
+        TargetOnlyItem(row["ccn"], row["kind"], row["status"], _stamp(row["created_at"]), live)
+        for row, live in sorted(items, key=lambda pair: (pair[0]["ccn"], pair[0]["id"]))
+    )
+    # Copied, a chosen hospital's sheets are the source's: target-only ones go or stop the copy.
+    public_now = _public(read_target["sheets"])
+    public_after = _public(read_source["sheets"])
 
-    linked = sorted({row["source_id"] for row in rows["hospital_sources"]})
+    linked = sorted({row["source_id"] for row in read_source["hospital_sources"]})
     held = _hashes(read, linked)
-    there = _hashes(write, linked) if target("source_docs") else {}
+    there = _hashes(write, linked)
     clashes = sorted(doc for doc in held.keys() & there.keys() if held[doc] != there[doc])
     if clashes:
         raise DocumentConflict(
@@ -532,18 +796,26 @@ def _plan_states(
         raise DocumentConflict(
             f"{len(missing)} linked document(s) are in neither database: {', '.join(missing[:20])}"
         )
-    return _StatePlan(
+    to_add = sorted(held.keys() - there.keys())
+    report = StateCopyReport(
         states=states,
         state_of=state_of,
-        hospital_inserts=inserts,
-        hospital_updates=updates,
-        documents_to_add=sorted(held.keys() - there.keys()),
+        diff={name: diff.per_ccn for name, diff in diffs.items()},
+        website_changes=changes,
+        websites_kept=tuple(change for change in websites if change.reason),
+        hospitals_added=tuple(row["ccn"] for row in inserts),
+        documents_added=len(to_add),
         documents_present=len(there),
-        rows=rows,
-        target_counts=target_counts,
-        review_kinds=review_kinds,
-        target_only=target_only,
+        target_only_items=target_only_items,
+        target_only_sheets=target_only_sheets,
+        allow_target_only_sheets=allow_target_only_sheets,
+        source_live_items=source_live,
+        newly_public=tuple(sorted(ccn for ccn in public_after - public_now if ccn in state_of)),
+        no_longer_public=tuple(sorted(ccn for ccn in public_now - public_after if ccn in state_of)),
+        target_only_hospitals=target_only_hospitals,
+        target_extra_columns=extra,
     )
+    return _StatePlan(states, state_of, inserts, updates, to_add, diffs, report)
 
 
 def _guard_states(write: Connection, written: set[str], states: tuple[str, ...]) -> None:
@@ -561,11 +833,27 @@ def _guard_states(write: Connection, written: set[str], states: tuple[str, ...])
         )
 
 
-def _apply_states(
-    read: Connection, write: Connection, plan: _StatePlan, batch_size: int
-) -> dict[str, dict[str, int]]:
-    """Make the plan's writes on `write`, uncommitted, and return the rows deleted per table and
-    state. Ends with `_guard_states` over every CCN it wrote a row for."""
+def _delete_planned(write: Connection, table: Table, rows: list[dict[str, Any]]) -> None:
+    """Delete exactly the rows the plan read, by primary key: a row another session added since
+    stays. One already gone means something else writes the target, and stops the copy."""
+    keys = list(table.primary_key.columns)
+    gone = 0
+    for batch in _chunks(rows):
+        if len(keys) == 1:
+            where = keys[0].in_([row[keys[0].name] for row in batch])
+        else:
+            where = tuple_(*keys).in_([tuple(row[key.name] for key in keys) for row in batch])
+        gone += write.execute(delete(table).where(where)).rowcount
+    if gone != len(rows):
+        raise TargetChanged(
+            f"{table.name}: {len(rows) - gone} of the {len(rows)} row(s) the copy was to delete "
+            "were already gone; something else is writing the target"
+        )
+
+
+def _apply_states(read: Connection, write: Connection, plan: _StatePlan, batch_size: int) -> None:
+    """Make the plan's writes on `write`, uncommitted. Ends with `_guard_states` over every CCN
+    it wrote a row for."""
     tables = Base.metadata.tables
     hospitals, docs = tables["hospitals"], tables["source_docs"]
     written: set[str] = set()
@@ -597,66 +885,22 @@ def _apply_states(
         batch = [_portable(row, texts, stamps) for row in read.execute(query).mappings()]
         write.execute(insert(docs), batch)
 
-    by_state = plan.by_state()
-    deleted: dict[str, dict[str, int]] = {}
     for name in STATE_REPLACED:
-        table = tables[name]
-        deleted[name] = dict.fromkeys(plan.states, 0)
-        for state, ccns in by_state.items():
-            for chunk in _chunks(ccns):
-                gone = write.execute(delete(table).where(table.c.ccn.in_(chunk))).rowcount
-                deleted[name][state] += gone
-            written.update(ccns)
+        _delete_planned(write, tables[name], plan.tables[name].deletes)
+        written.update(row["ccn"] for row in plan.tables[name].deletes)
+    # Ids the target assigns come from its sequences: one left behind the table would collide.
+    reset_sequences(write, [tables[name] for name in ASSIGNED_ID_TABLES], forward_only=True)
     for name in STATE_REPLACED:
         table = tables[name]
         texts, stamps = _portable_columns(table)
         assigned = _assigned_key(table)
-        for batch in _chunks(plan.rows[name], batch_size):
+        for batch in _chunks(plan.tables[name].inserts, batch_size):
             payload = [_portable(row, texts, stamps) for row in batch]
             for row in payload:
                 row.pop(assigned, None)
             write.execute(insert(table), payload)
             written.update(row["ccn"] for row in payload)
     _guard_states(write, written, plan.states)
-    return deleted
-
-
-def _state_report(
-    plan: _StatePlan, deleted: dict[str, dict[str, int]], dry_run: bool
-) -> StateCopyReport:
-    def per_state(per_ccn: Mapping[str, int]) -> dict[str, int]:
-        counts = dict.fromkeys(plan.states, 0)
-        for ccn, rows in per_ccn.items():
-            counts[plan.state_of[ccn]] += rows
-        return counts
-
-    inserted = {
-        name: per_state(Counter(row["ccn"] for row in plan.rows[name])) for name in STATE_REPLACED
-    }
-    updated = [row["ccn"] for row in plan.hospital_updates]
-    added = [row["ccn"] for row in plan.hospital_inserts]
-    touched = set(updated) | set(added)
-    for name in STATE_REPLACED:
-        touched.update(ccn for ccn, rows in plan.target_counts[name].items() if rows)
-        touched.update(row["ccn"] for row in plan.rows[name])
-    ccns = {
-        state: tuple(ccn for ccn in members if ccn in touched)
-        for state, members in plan.by_state().items()
-        if any(ccn in touched for ccn in members)
-    }
-    return StateCopyReport(
-        states=plan.states,
-        deleted=deleted,
-        inserted=inserted,
-        hospitals_updated=per_state(Counter(updated)),
-        hospitals_inserted=per_state(Counter(added)),
-        documents_added=len(plan.documents_to_add),
-        documents_present=plan.documents_present,
-        ccns=ccns,
-        review_kinds_deleted=dict(sorted(plan.review_kinds.items())),
-        target_only=plan.target_only,
-        dry_run=dry_run,
-    )
 
 
 def copy_states(
@@ -665,37 +909,64 @@ def copy_states(
     states: Collection[str],
     *,
     dry_run: bool = False,
+    rehearse: bool = False,
+    allow_target_only_sheets: bool = False,
     batch_size: int = BATCH_SIZE,
 ) -> StateCopyReport:
-    """Make the target's atlas rows for every source hospital in `states` equal the source's.
-    Its `hospitals` row takes the source's HOSPITAL_ATLAS_FIELDS (and `updated_at`), or the whole
-    source row when the target lacks the hospital; hospitals are never deleted. Its
-    STATE_REPLACED rows are deleted and the source's inserted, with ids the target assigns. The
-    documents those links need are added when the target lacks them; one it holds under the same
-    id with another hash stops the copy. STATE_LEFT_ALONE, EXCLUDED_TABLES and `usage_events` are
-    never read or written, and nor is any hospital outside `states`.
+    """Make the target's atlas rows for every source hospital in `states` equal the source's,
+    writing only the differences: STATE_REPLACED rows only the source has are inserted with ids
+    the target assigns, rows only the target has are deleted by the keys the plan read, and rows
+    alike on both sides stay. The live site's own review items (LIVE_REVIEW_KINDS) are never
+    deleted or copied. A hospital takes the source's website fields and `updated_at`, unless the
+    target confirmed its website (1.0) or the source would blank a value; a hospital the target
+    lacks is inserted whole; none is deleted. The documents the links need are added; one the
+    target holds under the same id with another hash stops the copy. STATE_LEFT_ALONE,
+    EXCLUDED_TABLES, `usage_events` and every hospital outside `states` are never read or
+    written.
 
-    Refuses no states, unknown codes and the nine scouted states (`resolve_states`). Everything
-    is one transaction on the target, checked by `_guard_states` before it commits: all or
-    nothing. The target's schema is created or upgraded first, as `copy_database` does. A dry
-    run reads both databases, refuses the same way and writes nothing, not even the schema."""
+    Refuses no states, unknown codes and the nine scouted states (`resolve_states`), a source
+    that is not SQLite, a target that lacks a table or column (`_schema`: the schema is never
+    changed), and sheet versions only the target holds unless `allow_target_only_sheets`. The
+    source is read from one snapshot (and a PostgreSQL target at REPEATABLE READ), the plan
+    made before any write, and the writes are one transaction on the target, checked by
+    `_guard_states` before it commits: all or nothing.
+
+    A dry run reads both databases, refuses the same way (target-only sheets are listed, not
+    refused) and writes nothing. A rehearsal makes every write and rolls them back; PostgreSQL
+    sequences, which no transaction undoes, keep the values it took."""
+    if dry_run and rehearse:
+        raise ValueError("a dry run or a rehearsal, not both")
     chosen = resolve_states(states)
+    if source.dialect.name != "sqlite":
+        raise SourceRefused(
+            f"the source is {source.dialect.name}: a state copy reads this machine's SQLite "
+            "atlas, never another server"
+        )
     tables_to_copy(Base.metadata)  # a table nobody classified stops this copy too
-    if not dry_run:
-        init_db(target)
+    mode = DRY_RUN if dry_run else REHEARSAL if rehearse else COPY
     with source.connect() as read, target.connect() as write:
-        present = set(inspect(write).get_table_names())
-        plan = _plan_states(read, write, chosen, present)
+        read.exec_driver_sql("BEGIN")  # one snapshot of the source for the plan and the writes
+        if write.dialect.name == "postgresql":
+            # One snapshot of the target too: a row another session changes after the plan read
+            # it makes the copy fail and roll back rather than write over that change.
+            write.execution_options(isolation_level="REPEATABLE READ")
+        plan = _plan_states(read, write, chosen, allow_target_only_sheets)
+        report = replace(plan.report, mode=mode)
+        if report.refuses and not dry_run:
+            sheets = ", ".join(
+                f"{sheet.ccn} v{sheet.version}" for sheet in report.target_only_sheets
+            )
+            raise TargetOnlySheets(
+                f"the target holds {len(report.target_only_sheets)} sheet version(s) the source "
+                f"lacks: {sheets}; allow_target_only_sheets (--allow-target-only-sheets) "
+                "replaces them"
+            )
         if dry_run:
-            deleted = {
-                name: {
-                    state: sum(plan.target_counts[name].get(ccn, 0) for ccn in ccns)
-                    for state, ccns in plan.by_state().items()
-                }
-                for name in STATE_REPLACED
-            }
+            write.rollback()
+            return report
+        _apply_states(read, write, plan, batch_size)
+        if rehearse:
             write.rollback()
         else:
-            deleted = _apply_states(read, write, plan, batch_size)
             write.commit()
-    return _state_report(plan, deleted, dry_run)
+    return report

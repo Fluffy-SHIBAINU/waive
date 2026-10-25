@@ -504,9 +504,24 @@ def test_postgresql_sequences_move_past_the_copied_ids():
     ]  # text keys (hospitals, source_docs, hospital_sources) have no sequence
 
 
+def test_a_live_databases_sequences_only_ever_move_forward():
+    connection = RecordingConnection(postgresql.dialect())
+    tables = [SheetRow.__table__, ReviewItemRow.__table__]
+    ran = reset_sequences(connection, tables, forward_only=True)
+    assert ran == connection.statements
+    assert ran == [
+        f"SELECT setval(pg_get_serial_sequence('{name}', 'id'), "
+        f"GREATEST(COALESCE((SELECT MAX(id) FROM {name}), 0) + 1, "
+        f"COALESCE(pg_sequence_last_value(pg_get_serial_sequence('{name}', 'id')::regclass), 0) "
+        "+ 1), false)"
+        for name in ("sheets", "review_items")
+    ]  # behind the table it catches up; ahead of it (ids another session holds) it stays
+
+
 def test_sqlite_has_no_sequence_to_move():
     connection = RecordingConnection(sqlite.dialect())
     assert reset_sequences(connection, tables_to_copy(Base.metadata)) == []
+    assert reset_sequences(connection, tables_to_copy(Base.metadata), forward_only=True) == []
     assert connection.statements == []
 
 
@@ -529,6 +544,19 @@ def test_a_driver_message_loses_the_password_in_any_spelling():
     assert "p@ss-W0rd" not in cleaned and "p%40ss-W0rd" not in cleaned
     assert "copier" not in cleaned  # a URL echoed whole goes whole, user name included
     assert cleaned.count("***") == 3
+
+
+def test_a_driver_message_loses_the_user_name_too():
+    url = "postgresql+psycopg://waive_copier:pw-1@db.example.net:5432/waive"
+    message = (
+        'connection to server at "db.example.net", port 5432 failed: FATAL:  password '
+        'authentication failed for user "waive_copier" (database "waive")'
+    )
+    cleaned = redact(message, url)
+    assert "waive_copier" not in cleaned and 'user "***"' in cleaned
+    assert "db.example.net" in cleaned and "waive" in cleaned  # the database name stays
+    encoded = "postgresql+psycopg://copier%2Bci:pw@db.example.net/waive"
+    assert redact('role "copier+ci" does not exist', encoded) == 'role "***" does not exist'
 
 
 def test_same_database_sees_through_spelling(tmp_path, monkeypatch):

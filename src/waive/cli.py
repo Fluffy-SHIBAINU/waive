@@ -8,6 +8,7 @@ import httpx
 import typer
 from rich.console import Console
 from rich.table import Table
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 from waive.ai.client import AIClient
@@ -65,10 +66,14 @@ from waive.dbcopy import (
     STATE_LEFT_ALONE,
     STATE_REPLACED,
     DocumentConflict,
+    RowDiff,
+    SchemaMismatch,
     StateCopyReport,
     StateGuardError,
     StatesRefused,
+    TargetChanged,
     TargetNotEmpty,
+    TargetOnlySheets,
     copy_database,
     copy_states,
     mask_url,
@@ -944,13 +949,34 @@ def db_copy_states(
         help=f"Every state code but the nine scouted ones ({', '.join(sorted(SCOUTED_STATES))})",
     ),
     to: str | None = typer.Option(None, "--to", envvar="WAIVE_COPY_TO_URL", help=TARGET_HELP),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Print what would change; write nothing"),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Print the diff and what would change; write nothing"
+    ),
+    rehearse: bool = typer.Option(
+        False,
+        "--rehearse",
+        help="Make every write in one transaction on the target, then roll it back. On "
+        "PostgreSQL the sequences keep the ids it took (no transaction undoes them).",
+    ),
+    allow_target_only_sheets: bool = typer.Option(
+        False,
+        "--allow-target-only-sheets",
+        help="Replace sheet versions only the target holds (built there) with the local ones; "
+        "without it such a copy is refused",
+    ),
+    yes: bool = typer.Option(
+        False, "--yes", help="Write for real: needed unless --dry-run or --rehearse"
+    ),
 ) -> None:
-    """Make the target's atlas rows for the hospitals of the chosen states equal the local ones:
-    sheets, review items and document links replaced, websites updated, missing hospitals and
-    documents added. One transaction. Never the nine scouted states, whose master is the live
-    database, and never anything else the target holds: its other states, learning tables,
-    hospital ledger, spend history and personal data. Free."""
+    """Make the target's atlas rows for the hospitals of the chosen states equal the local ones,
+    writing only the differences: sheets, review items and document links diffed row by row,
+    websites updated, missing hospitals and documents added. One transaction. Never the nine
+    scouted states, whose master is the live database; never the live site's own review items,
+    a website it confirmed, its schema, or anything else it holds (its other states, learning
+    tables, hospital ledger, spend history and personal data). Free. The local database must be
+    this machine's SQLite atlas."""
+    # Plain echo, not the Rich console: URLs and driver messages print as they are, never read as
+    # markup or wrapped mid-word.
     settings = Settings()
     if (states is not None) == eve_states:
         typer.echo("Name the states with --states AK,AL,... or --eve-states (one of the two).")
@@ -960,11 +986,39 @@ def db_copy_states(
     except StatesRefused as error:
         typer.echo(f"Not copied: {error}.")
         raise typer.Exit(code=2) from None
+    if dry_run and rehearse:
+        typer.echo("Pass --dry-run or --rehearse, not both.")
+        raise typer.Exit(code=2)
+    if not (dry_run or rehearse or yes):
+        typer.echo(
+            "A real run writes the target: run it with --dry-run and --rehearse first, then "
+            "again with --yes."
+        )
+        raise typer.Exit(code=2)
+    if make_url(settings.database_url).get_backend_name() != "sqlite":
+        typer.echo(
+            f"The local database is {mask_url(settings.database_url)}: copy-states reads this "
+            "machine's SQLite atlas only."
+        )
+        raise typer.Exit(code=2)
     _copy_target(settings, to)
     typer.echo(f"States ({len(chosen)}): {', '.join(chosen)}")
     try:
-        report = copy_states(_engine(settings), make_engine(to), chosen, dry_run=dry_run)
-    except (StateGuardError, DocumentConflict) as error:
+        report = copy_states(
+            _engine(settings),
+            make_engine(to),
+            chosen,
+            dry_run=dry_run,
+            rehearse=rehearse,
+            allow_target_only_sheets=allow_target_only_sheets,
+        )
+    except (
+        StateGuardError,
+        DocumentConflict,
+        TargetOnlySheets,
+        TargetChanged,
+        SchemaMismatch,
+    ) as error:
         typer.echo(f"Not copied, nothing was written: {error}.")
         raise typer.Exit(code=1) from None
     except SQLAlchemyError as error:
@@ -973,59 +1027,127 @@ def db_copy_states(
     _print_state_copy(report)
 
 
+def _site(domain: str | None, confidence: float | None) -> str:
+    return f"{domain or 'none'} ({'none' if confidence is None else confidence})"
+
+
 def _print_state_copy(report: StateCopyReport) -> None:
     def total(counts: dict[str, int]) -> int:
         return sum(counts.values())
 
     def change(name: str, state: str | None = None) -> str:
         if state is None:
-            return f"-{total(report.deleted[name])} +{total(report.inserted[name])}"
-        return f"-{report.deleted[name][state]} +{report.inserted[name][state]}"
+            return f"+{total(report.inserted[name])} -{total(report.deleted[name])}"
+        return f"+{report.inserted[name][state]} -{report.deleted[name][state]}"
 
-    updated, inserted = total(report.hospitals_updated), total(report.hospitals_inserted)
+    updated, kept = len(report.website_changes), len(report.websites_kept)
+    added = len(report.hospitals_added)
     typer.echo(
-        f"hospitals: {updated} updated, {inserted} inserted (website fields only; the target "
-        "keeps its own registry fields)"
+        f"hospitals: {updated} website(s) updated, {kept} kept, {added} hospital(s) inserted "
+        "with the source's whole row; the target keeps its own registry fields"
     )
+    for site in report.website_changes:
+        old, new = (
+            _site(site.old_domain, site.old_confidence),
+            _site(site.new_domain, site.new_confidence),
+        )
+        typer.echo(f"  website {site.ccn}: {old} -> {new}")
+    for site in report.websites_kept:
+        old, new = (
+            _site(site.old_domain, site.old_confidence),
+            _site(site.new_domain, site.new_confidence),
+        )
+        typer.echo(f"  kept {site.ccn}: {old}, the source has {new}: {site.reason}")
     typer.echo(
         f"source_docs: {report.documents_added} added, {report.documents_present} already present"
     )
     for name in STATE_REPLACED:
-        typer.echo(
-            f"{name}: {total(report.deleted[name])} deleted, {total(report.inserted[name])} inserted"
+        line = (
+            f"{name}: {total(report.identical[name])} identical, "
+            f"{total(report.inserted[name])} inserted, {total(report.deleted[name])} deleted"
         )
-    if report.review_kinds_deleted:
-        kinds = ", ".join(f"{kind} {rows}" for kind, rows in report.review_kinds_deleted.items())
-        typer.echo(f"review_items deleted by kind: {kinds}")
-    for state, ccns in report.ccns.items():
+        if name == "review_items":
+            held = sum(diff.kept for diff in report.diff.get(name, {}).values())
+            line += (
+                f", {held} kept (the live site's own); {report.source_live_items} of the "
+                "source's live-site item(s) not copied"
+            )
+        typer.echo(line)
+
+    typer.echo(f"Target-only review items ({len(report.target_only_items)}):")
+    for entry in report.target_only_items:
+        fate = "kept, the live site's own" if entry.kept else "deleted"
+        typer.echo(f"  {entry.ccn} {entry.kind} {entry.status} {entry.created_at}: {fate}")
+    sheets = report.target_only_sheets
+    typer.echo(f"Target-only sheets ({len(sheets)})" + (":" if sheets else ""))
+    for sheet in sheets:
+        typer.echo(f"  {sheet.ccn} v{sheet.version} {sheet.status} {sheet.created_at}")
+    if report.refuses:
+        typer.echo("  A real run refuses these; --allow-target-only-sheets replaces them.")
+    for label, ccns in (
+        ("Newly public sheets", report.newly_public),
+        ("No longer public", report.no_longer_public),
+    ):
+        typer.echo(f"{label} ({len(ccns)})" + (f": {', '.join(ccns)}" if ccns else ""))
+
+    touched = report.ccns
+    if touched:
+        typer.echo("Per hospital (=identical +inserted -deleted):")
+    for state, ccns in touched.items():
+        for ccn in ccns:
+            parts = []
+            for name in STATE_REPLACED:
+                diff = report.diff.get(name, {}).get(ccn, RowDiff())
+                part = f"{name} ={diff.identical} +{diff.source_only} -{diff.target_only}"
+                parts.append(part + (f" (kept {diff.kept})" if diff.kept else ""))
+            typer.echo(f"  {ccn} {state}: {'; '.join(parts)}")
+    for state, ccns in touched.items():
         changes = "; ".join(f"{name} {change(name, state)}" for name in STATE_REPLACED)
         typer.echo(
-            f"{state}: {len(ccns)} hospital(s); hospitals {report.hospitals_updated[state]} "
-            f"updated, {report.hospitals_inserted[state]} inserted; {changes}"
+            f"{state}: {len(ccns)} hospital(s); {report.hospitals_updated[state]} website(s) "
+            f"updated, {report.hospitals_inserted[state]} hospital(s) inserted; {changes}"
         )
-        typer.echo(f"{state} CCNs: {', '.join(ccns)}")
-    unchanged = [state for state in report.states if state not in report.ccns]
+    unchanged = [state for state in report.states if state not in touched]
     if unchanged:
         typer.echo(f"No change ({len(unchanged)}): {', '.join(unchanged)}")
     typer.echo(
-        f"Left as they are: {report.target_only} target hospital(s) in these states that the "
-        "source lacks, and their rows"
+        f"Left as they are: {report.target_only_hospitals} target hospital(s) in these states "
+        "that the source lacks, and their rows"
     )
+    if report.target_extra_columns:
+        typer.echo(
+            "Target columns this code does not know (inserted rows leave them to their "
+            f"defaults): {', '.join(report.target_extra_columns)}"
+        )
     typer.echo(
         f"Not touched: the nine scouted states ({', '.join(sorted(SCOUTED_STATES))}); "
         f"{', '.join(sorted(STATE_LEFT_ALONE | {'usage_events'}))}; personal data "
         f"({', '.join(sorted(EXCLUDED_TABLES))})"
     )
-    typer.echo("Dry run: nothing was written." if report.dry_run else "Done.")
+    verb = {"dry run": "Would copy", "rehearsal": "Rehearsed"}.get(report.mode, "Copied")
     typer.echo(
-        f"{'Would copy' if report.dry_run else 'Copied'} {report.touched} hospital(s) in "
-        f"{len(report.ccns)} of {len(report.states)} state(s): "
+        {
+            "dry run": "Dry run: nothing was written.",
+            "rehearsal": "Rehearsal: every write was made and rolled back; PostgreSQL sequences "
+            "keep the ids it took.",
+        }.get(report.mode, "Done.")
+    )
+    summary = (
+        f"{verb} {report.touched} hospital(s) in {len(touched)} of {len(report.states)} "
+        "state(s): "
         + ", ".join(
             f"{name} {change(name)}" for name in ("sheets", "review_items", "hospital_sources")
         )
-        + f", {report.documents_added} document(s) added, {updated} hospital(s) updated, "
-        f"{inserted} inserted."
+        + f", {report.documents_added} document(s) added, {updated} website(s) updated "
+        f"({kept} kept), {added} hospital(s) inserted, {len(report.newly_public)} sheet(s) "
+        "newly public."
     )
+    if report.refuses:
+        summary += (
+            f" A real run refuses: {len(sheets)} sheet version(s) only the target holds; "
+            "--allow-target-only-sheets replaces them."
+        )
+    typer.echo(summary)
 
 
 demo_app = typer.Typer(no_args_is_help=True, help="Demo data.")
