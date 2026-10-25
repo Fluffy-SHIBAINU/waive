@@ -299,6 +299,16 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
+- 2026-10-25 23:31Z — **Publish step 2 done** (user: "Yes: ship waive:ada03b0 … dry run and a rehearsal …"; "Ship ada03b0 as is" when asked about the Phase 10 ledger).
+  - **Safety first:** the live database (58 MB) was dumped to `/home/ubuntu/waive-before-eve-copy-2026-10-25.dump` on the VM, and `/opt/waive/.env` was saved as `.env.before-ada03b0`.
+  - **Image:** the first copy was arm64 (this Mac builds arm64), but the VM is x86_64. It was caught before the restart and removed. The VM's Docker has no BuildKit, so the image was cross-built here with `docker buildx --platform linux/amd64` and loaded over SSH.
+  - **App:** **live on `waive:ada03b0`**. The home page, atlas, /stats, robots.txt and /start answer 200. `/ledger` answers 401: it sits behind the Kindred wall, so the ledger is not public. The scheduler restarted (nine states).
+  - **Copy dry run and rehearsal:** both ran inside the new image on the VM, from the uploaded atlas snapshot (cases emptied first; checksum matched).
+    - 1,708 hospitals in 42 states: sheets +2,974 −0, review items +5,255 −0, document links +3,709, 2,190 documents, 1,340 websites (all filling blanks), 38 hospitals inserted.
+    - **517 sheets newly public**; target-only items 0; target-only sheets 0.
+    - The rehearsal rolled back: 0 Eve sheets, items or websites afterwards.
+  - **Rules on the live sheets:** `recheck` (list only) shows 52 live nine-state sheets with fields the 7.17/7.20 rules reject.
+  - **Waiting on the user's final yes:** `copy-states --eve-states --yes`, then `recheck --withdraw` on the VM.
 - 2026-10-25 05:55Z — **Publish step 1 ready.**
   - `waive db copy-states` is merged (2c3ca87; branch db-copy-states).
     - It copies only chosen states' atlas rows (hospitals' websites, sheets, document links, review items, missing documents) into another database. It refuses the nine scouted states.
