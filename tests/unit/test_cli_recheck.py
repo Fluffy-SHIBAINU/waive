@@ -133,3 +133,74 @@ def test_withdraw_counts_the_sheets_it_republished_and_the_ones_kept_as_the_owne
         "1 kept as the owner ruled; the conflicting readings went to the owner (open "
         "owner_ruling_conflict items)"
     ) in text
+
+
+# --- upheld audit findings (task 7.20.5) ------------------------------------------------------
+
+
+def test_record_findings_stores_the_file_once_and_a_withdraw_drops_the_field(atlas, tmp_path):
+    import json
+
+    from waive.atlas.findings import AUDIT_FINDING, quote_key
+
+    with session_scope(atlas) as session:
+        sheet, _ = repo.latest_sheet(session, "220031")
+        quote = sheet.contacts.phone.quote
+    entries = [
+        {
+            "ccn": "220031",
+            "field": "contacts.phone",
+            "quote_sha256": quote_key(quote),
+            "reason": "the number is another hospital's billing office",
+            "hold": False,
+            "audit": "an audit of this test",
+            "upheld_by": "this test",
+        }
+    ]
+    path = tmp_path / "findings.json"
+    path.write_text(json.dumps(entries), encoding="utf-8")
+    assert f"recorded 1 audit findings from {path}" in run(
+        "atlas", "record-findings", "--file", str(path)
+    )
+    assert f"recorded 0 audit findings from {path}" in run(
+        "atlas", "record-findings", "--file", str(path)
+    )
+    with session_scope(atlas) as session:
+        [item] = repo.review_items_of_kind(session, "220031", AUDIT_FINDING)
+        assert item.status == "resolved"
+    text = run("atlas", "recheck", "--withdraw")
+    assert "1 sheets re-verified and republished without rejected fields" in text
+    with session_scope(atlas) as session:
+        latest, _ = repo.latest_sheet(session, "220031")
+        assert latest.status.value == "published"
+        assert latest.contacts.phone is None
+
+
+def test_record_findings_reads_the_settings_file_and_refuses_a_missing_one(
+    atlas, tmp_path, monkeypatch
+):
+    path = tmp_path / "elsewhere.json"
+    path.write_text("[]", encoding="utf-8")
+    monkeypatch.setenv("WAIVE_AUDIT_FINDINGS", str(path))
+    assert f"recorded 0 audit findings from {path}" in run("atlas", "record-findings")
+    missing = tmp_path / "not-there.json"
+    result = CliRunner().invoke(app, ["atlas", "record-findings", "--file", str(missing)])
+    assert result.exit_code == 1
+    assert f"no audit findings file at {missing}" in " ".join(result.output.split())
+
+
+def test_the_findings_path_is_a_setting(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    from waive.config import Settings
+
+    monkeypatch.delenv("WAIVE_AUDIT_FINDINGS", raising=False)
+    assert Settings(_env_file=None).audit_findings == Path("data/atlas-audit/_findings.json")
+    monkeypatch.setenv("WAIVE_AUDIT_FINDINGS", str(tmp_path / "elsewhere.json"))
+    assert Settings(_env_file=None).audit_findings == tmp_path / "elsewhere.json"
+
+
+def run(*args: str) -> str:
+    result = CliRunner().invoke(app, list(args))
+    assert result.exit_code == 0, result.output
+    return " ".join(result.output.split())  # Rich wraps long lines at 80 columns

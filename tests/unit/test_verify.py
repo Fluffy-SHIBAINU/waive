@@ -6105,6 +6105,7 @@ def test_the_set_aside_reasons_fit_the_withdraw_table():
 
 def test_holding_reasons():
     from waive.atlas.verify import (
+        AUDIT_FINDING_HOLD_REASON,
         BALANCE_COLUMNS_REASON,
         CEILING_FREE_BAND_REASON,
         HOLDING_REASONS,
@@ -6119,6 +6120,7 @@ def test_holding_reasons():
         OTHER_STATE_FACILITY_REASON,
         WEB_LIMIT_CONTRADICTED_REASON,
         BALANCE_COLUMNS_REASON,
+        AUDIT_FINDING_HOLD_REASON,
     )
     assert CEILING_FREE_BAND_REASON == "quote states the free-care band, not the ceiling"
     assert OTHER_STATE_FACILITY_REASON == (
@@ -6143,3 +6145,92 @@ def test_free_band_reasons_hold_only_beside_a_table():
         FREE_LIMIT_BELOW_FULL_HELP_REASON,
     )
     assert not set(HOLDING_BESIDE_A_TABLE_REASONS) & set(HOLDING_REASONS)
+
+
+# --- upheld audit findings (task 7.20.5) ------------------------------------------------------
+# An audit upheld that one field of one sheet reads its policy wrong, in a way no safe rule
+# catches. The finding rejects that field for as long as the sheet quotes the same words.
+
+AUDIT_TIERS = "eligibility.discount_tiers"
+AUDIT_REASON_WORDS = (
+    "the table is for insured patients only; uninsured patients get a 100% adjustment"
+)
+
+
+def upheld_on(quote, hold=False):
+    from waive.atlas.findings import Finding, quote_key
+
+    return Finding(
+        quote_sha256=quote_key(quote),
+        reason=AUDIT_REASON_WORDS,
+        hold=hold,
+        audit="task 7.17.10",
+        upheld_by="six review rounds",
+    )
+
+
+def test_the_audit_finding_reasons():
+    from waive import cli
+    from waive.atlas.verify import AUDIT_FINDING_HOLD_REASON, AUDIT_FINDING_REASON, HOLDING_REASONS
+
+    assert AUDIT_FINDING_REASON == "an audit upheld that this reading is wrong"
+    assert AUDIT_FINDING_HOLD_REASON == (
+        "an audit upheld that this reading is wrong; a person must fix it"
+    )
+    assert AUDIT_FINDING_HOLD_REASON in HOLDING_REASONS
+    assert AUDIT_FINDING_REASON not in HOLDING_REASONS
+    # The withdraw table's notes read whole for the longest field path.
+    longest = "eligibility.insured_patients_covered"
+    assert len(f"{longest}: {AUDIT_FINDING_HOLD_REASON}") <= cli.NOTES_CHARS
+
+
+def test_an_upheld_finding_rejects_its_field_for_as_long_as_the_quote_stands():
+    from waive.atlas.verify import AUDIT_FINDING_HOLD_REASON, AUDIT_FINDING_REASON
+
+    sheet = st_example_sheet()
+    tiers = sheet.eligibility.discount_tiers
+    report = verify_sheet(sheet, DOCS, upheld={AUDIT_TIERS: upheld_on(tiers.quote)})
+    assert report.rejected == [(AUDIT_TIERS, AUDIT_FINDING_REASON)]
+    assert len(report.accepted) == len(sheet.field_paths()) - 1
+    # Only a finding that says so holds the sheet.
+    held = verify_sheet(sheet, DOCS, upheld={AUDIT_TIERS: upheld_on(tiers.quote, hold=True)})
+    assert held.rejected == [(AUDIT_TIERS, AUDIT_FINDING_HOLD_REASON)]
+    # The same words in other typography are the same quote.
+    retyped = tiers.model_copy(update={"quote": tiers.quote.upper().replace(" ", "\n", 2)})
+    retyped_sheet = sheet.model_copy(
+        update={"eligibility": sheet.eligibility.model_copy(update={"discount_tiers": retyped})}
+    )
+    assert verify_sheet(
+        retyped_sheet, DOCS, upheld={AUDIT_TIERS: upheld_on(tiers.quote)}
+    ).rejected == [(AUDIT_TIERS, AUDIT_FINDING_REASON)]
+    # A rebuild that quotes something else is judged afresh: the finding no longer applies.
+    wider = tiers.model_copy(update={"quote": "Patients with household income " + tiers.quote})
+    rebuilt = sheet.model_copy(
+        update={"eligibility": sheet.eligibility.model_copy(update={"discount_tiers": wider})}
+    )
+    assert verify_sheet(rebuilt, DOCS, upheld={AUDIT_TIERS: upheld_on(tiers.quote)}).ok
+    # A finding names one field: the same words cited for another field are not its reading.
+    free = "eligibility.free_care_max_fpl"
+    assert verify_sheet(sheet, DOCS, upheld={free: upheld_on(tiers.quote)}).ok
+    assert verify_sheet(sheet, DOCS, upheld={}).ok
+    assert verify_sheet(sheet, DOCS).ok
+
+
+def test_a_finding_comes_right_after_the_set_aside_check():
+    from waive.atlas.verify import AUDIT_FINDING_REASON, TRANSLATION_REASON
+
+    sheet = st_example_sheet()
+    free = "eligibility.free_care_max_fpl"
+    quote = sheet.eligibility.free_care_max_fpl.quote
+    # A document set aside keeps its own reason, which says what a rebuild changes.
+    set_aside = {SAMPLE_SOURCE_ID: TRANSLATION_REASON}
+    report = verify_sheet(sheet, DOCS, set_aside, upheld={free: upheld_on(quote)})
+    assert (free, TRANSLATION_REASON) in report.rejected
+    # Before every rule after it: a value its quote does not hold gets the finding's reason.
+    tampered = sheet.eligibility.free_care_max_fpl.model_copy(update={"value": Decimal("300")})
+    tampered_sheet = sheet.model_copy(
+        update={"eligibility": sheet.eligibility.model_copy(update={"free_care_max_fpl": tampered})}
+    )
+    assert verify_sheet(tampered_sheet, DOCS).rejected == [(free, "value not in quote")]
+    report = verify_sheet(tampered_sheet, DOCS, upheld={free: upheld_on(quote)})
+    assert report.rejected == [(free, AUDIT_FINDING_REASON)]

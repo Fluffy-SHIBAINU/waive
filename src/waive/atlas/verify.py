@@ -6,10 +6,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from waive.atlas.schema import DiscountTier, DocType, Layer, ProcedureSheet, SubmitMethod
 from waive.atlas.states import CODE_OF_NAME, STATE_CODE, STATE_NAME, US_STATES, code_tokens
+
+if TYPE_CHECKING:  # findings imports normalize from this module
+    from waive.atlas.findings import Finding
 
 MIN_QUOTE_CHARS = 12
 
@@ -2018,6 +2021,16 @@ WEB_LIMIT_CONTRADICTED_REASON = (
 )
 
 
+# An upheld audit finding (findings.py): a reading no safe rule catches, rejected for as long as
+# the sheet quotes the same words. The finding says whether it holds the sheet; the one that does
+# is a reading a person must correct, and the rest of the sheet would publish a worse answer
+# without it. Its own words reach the admin in the review item beside the rejection
+# (pipeline._audit_detail), as they do not fit the withdraw table's notes (cli.NOTES_CHARS).
+AUDIT_FINDING_REASON = "an audit upheld that this reading is wrong"
+AUDIT_FINDING_HOLD_REASON = "an audit upheld that this reading is wrong; a person must fix it"
+AUDIT_FINDING_REASONS = (AUDIT_FINDING_REASON, AUDIT_FINDING_HOLD_REASON)
+
+
 # A rejection for one of these reasons holds the sheet rather than only dropping the field: the
 # rest of the sheet would then publish a worse answer. A patient-share table hides the co-pay
 # band; without Russell's misread ceiling its table starts at 70% with nothing below; without
@@ -2028,13 +2041,15 @@ WEB_LIMIT_CONTRADICTED_REASON = (
 # disagreeing, an admin's call with both in view, as publish.document_conflicts treats it. A
 # table with a column for each size of bill hides each household's discount: without its tiers
 # Columbus Community Hospital (521338) publishes free care to 200% alone, and a family of 4 at
-# $90,000 reads "not eligible" where the table gives it 60-100%.
+# $90,000 reads "not eligible" where the table gives it 60-100%. An audit finding holds the sheet
+# when it says so (AUDIT_FINDING_HOLD_REASON), never for the reading's kind.
 HOLDING_REASONS = (
     PATIENT_SHARE_REASON,
     CEILING_FREE_BAND_REASON,
     OTHER_STATE_FACILITY_REASON,
     WEB_LIMIT_CONTRADICTED_REASON,
     BALANCE_COLUMNS_REASON,
+    AUDIT_FINDING_HOLD_REASON,
 )
 
 
@@ -2703,12 +2718,18 @@ def verify_sheet(
     sheet: ProcedureSheet,
     documents: dict[str, str],
     set_aside: Mapping[str, str] | None = None,
+    upheld: Mapping[str, "Finding"] | None = None,
 ) -> VerificationReport:
     """Each documented field held to its quote and its source text; `set_aside` names the
     documents no field may be quoted from, each with the reason (TRANSLATION_REASON,
     DENTAL_REASON, OTHER_REGION_REASON, OTHER_STATE_DOCUMENT_REASON, LENT_DOCUMENT_REASON,
-    FOREIGN_OWNER_REASON, SCHEDULE_OWNER_REASON, SIBLING_POLICY_REASON)."""
+    FOREIGN_OWNER_REASON, SCHEDULE_OWNER_REASON, SIBLING_POLICY_REASON). `upheld` holds the
+    hospital's upheld audit findings by field path (findings.stored_findings): a field still
+    quoting the words its finding was upheld on is rejected, right after the set-aside check, for
+    AUDIT_FINDING_HOLD_REASON when the finding holds the sheet and AUDIT_FINDING_REASON
+    otherwise. Other words are judged afresh."""
     set_aside = set_aside or {}
+    upheld = upheld or {}
     report = VerificationReport()
     insured_table = _insured_table(sheet, documents)
     # What a web page's free-care limit is weighed against (policy_contradicts_web_limit): the
@@ -2728,6 +2749,9 @@ def verify_sheet(
         elif not quote_found(cited.quote or "", text):
             report.rejected.append((path, "quote not found in source"))
         elif reason := set_aside.get(cited.source_id or ""):
+            report.rejected.append((path, reason))
+        elif (finding := upheld.get(path)) is not None and finding.matches(cited.quote or ""):
+            reason = AUDIT_FINDING_HOLD_REASON if finding.hold else AUDIT_FINDING_REASON
             report.rejected.append((path, reason))
         elif looks_serialised(cited.value):
             report.rejected.append((path, "value is a list or object written as text"))

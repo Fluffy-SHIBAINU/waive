@@ -13,6 +13,7 @@ from waive.ai.client import AIClient, AIOutputError, AIRequestRejected
 from waive.atlas import repo
 from waive.atlas.discover import MIN_CONFIDENCE
 from waive.atlas.eve_import import record_owner_rulings
+from waive.atlas.findings import Finding, quote_key, record_findings
 from waive.atlas.pipeline import build_hospital, build_state, clear_wrong_domain, coverage_report
 from waive.atlas.samples import SAMPLE_POLICY_TEXT, SAMPLE_SOURCE_ID
 from waive.atlas.schema import ProcedureSheet, SheetStatus, SourceDoc, SourceKind
@@ -21,6 +22,8 @@ from waive.atlas.skiplist import SkipEntry
 from waive.atlas.structure import DraftField, SheetDraft
 from waive.atlas.tavily_gateway import ExtractedPage, SearchHit
 from waive.atlas.verify import (
+    AUDIT_FINDING_HOLD_REASON,
+    AUDIT_FINDING_REASON,
     CEILING_FREE_BAND_REASON,
     CEILING_NOT_ASSISTANCE_REASON,
     FREE_BAND_FEE_REASON,
@@ -5302,3 +5305,184 @@ def test_a_rebuild_carries_no_state_programmes_over_from_a_translation_it_kept_b
         latest, _ = repo.latest_sheet(session, "229999")
         assert latest.version == 3
         assert latest.programs.state_programs is None
+
+
+# --- upheld audit findings (task 7.20.5) ------------------------------------------------------
+# An audit upheld that one field of one sheet reads its policy wrong in a way no safe rule
+# catches. The finding is kept with the hospital (record_findings) and rejects that field
+# wherever the pipeline verifies the hospital's sheet, for as long as the sheet quotes the same
+# words. It never writes a value, and an owner's ruling still wins over it.
+
+AUDIT_REASON = "the policy gives this scale only to the Financially Indigent"
+AUDIT = "publication audit 2 (2026-10-24)"
+UPHELD_BY = "auditor and skeptic"
+FREE_PATH = "eligibility.free_care_max_fpl"
+TABLE_PATH = "eligibility.discount_tiers"
+
+
+def upheld(session, ccn, path, quote, hold=False):
+    """An upheld finding on the reading of `path` quoted by `quote`, kept with hospital `ccn`."""
+    found = Finding(
+        quote_sha256=quote_key(quote),
+        reason=AUDIT_REASON,
+        hold=hold,
+        audit=AUDIT,
+        upheld_by=UPHELD_BY,
+    )
+    assert record_findings(session, {ccn: {path: found}}) == 1
+
+
+def in_the_audits_words(path):
+    """What the review item holds of an upheld finding behind a rejection of `path`."""
+    return {path: {"reason": AUDIT_REASON, "audit": AUDIT, "upheld_by": UPHELD_BY}}
+
+
+def published_with_a_table(session):
+    """Real General published, then a version with the policy's discount table beside its
+    free-care band."""
+    from waive.atlas.schema import DiscountTier
+
+    assert build_hospital(session, FakeGateway(), FakeAI(), "220031", TODAY).outcome == "published"
+    sheet, _ = repo.latest_sheet(session, "220031")
+    tier = DiscountTier(min_fpl_exclusive=250, max_fpl_inclusive=400, discount_percent=60)
+    store_with(session, "220031", discount_tiers=cited_from(sheet, [tier], DISCOUNT_QUOTE))
+
+
+def test_withdraw_drops_a_field_an_upheld_finding_rejects_and_republishes_the_sheet():
+    from waive.atlas.pipeline import recheck_sheets, withdraw_rejected
+
+    engine = make_engine_with_hospital(REAL_HOSPITAL)
+    with session_scope(engine) as session:
+        published_with_a_table(session)
+        assert recheck_sheets(session, "MA") == []  # no rule finds anything wrong with the table
+        upheld(session, "220031", TABLE_PATH, DISCOUNT_QUOTE)
+        [entry] = recheck_sheets(session, "MA")
+        assert (entry.status, entry.rejected) == (
+            SheetStatus.PUBLISHED,
+            [(TABLE_PATH, AUDIT_FINDING_REASON)],
+        )
+        [result] = withdraw_rejected(session, "MA")
+        assert (result.outcome, result.version) == ("published", 3)
+        assert result.notes == [f"{TABLE_PATH}: {AUDIT_FINDING_REASON}"]
+        latest, _ = repo.latest_sheet(session, "220031")
+        assert latest.status is SheetStatus.PUBLISHED
+        assert latest.eligibility.discount_tiers is None
+        assert latest.eligibility.free_care_max_fpl.value == 250  # a finding writes nothing
+        # The audit's own words reach the admin with the rejection.
+        detail = review_detail(session, "220031", "recheck")
+        assert detail["rejected"] == [[TABLE_PATH, AUDIT_FINDING_REASON]]
+        assert detail["audit_findings"] == in_the_audits_words(TABLE_PATH)
+        # Nothing is left to withdraw, and nothing is recorded twice.
+        assert recheck_sheets(session, "MA") == []
+        assert withdraw_rejected(session, "MA") == []
+        assert len(repo.review_items_of_kind(session, "220031", "recheck")) == 1
+
+
+def test_a_finding_that_holds_holds_the_sheet_and_confirming_the_website_keeps_it_held():
+    from waive.atlas.pipeline import confirm_domain, withdraw_rejected
+
+    engine = make_engine_with_hospital(REAL_HOSPITAL)
+    with session_scope(engine) as session:
+        published_with_a_table(session)
+        upheld(session, "220031", TABLE_PATH, DISCOUNT_QUOTE, hold=True)
+        [result] = withdraw_rejected(session, "MA")
+        assert (result.outcome, result.version) == ("held", 3)
+        assert result.notes == [f"{TABLE_PATH}: {AUDIT_FINDING_HOLD_REASON}"]
+        latest, _ = repo.latest_sheet(session, "220031")
+        assert latest.status is SheetStatus.HELD
+        assert latest.eligibility.discount_tiers is None
+        assert latest.eligibility.free_care_max_fpl.value == 250  # kept for whoever fixes it
+        assert review_detail(session, "220031", "recheck")["audit_findings"] == (
+            in_the_audits_words(TABLE_PATH)
+        )
+        # The stored sheet no longer shows the table; the recheck item keeps it held.
+        result = confirm_domain(session, "220031", "example.org")
+        assert (result.outcome, result.version) == ("held", 3)
+        assert f"{TABLE_PATH}: {AUDIT_FINDING_HOLD_REASON}; {REBUILD_NOTE}" in result.notes
+
+
+def test_an_owner_ruled_ceiling_wins_over_a_finding_on_it_and_the_finding_goes_to_the_owner():
+    # Russell Regional's (171350) ruled ceiling, quoted from its free-care line, as in
+    # test_withdraw_keeps_an_owner_ruled_ceiling_from_the_free_care_line_and_files_the_conflict_once.
+    from waive.atlas.pipeline import recheck_sheets, withdraw_rejected
+
+    def with_a_ceiling_from_the_free_care_line(session):
+        build_hospital(session, RussellGateway(), FakeAI(), "220031", TODAY)
+        sheet, _ = repo.latest_sheet(session, "220031")
+        ceiling = cited_from(sheet, Decimal(70), RUSSELL_FREE_LINE)
+        store_with(session, "220031", assistance_ceiling_fpl=ceiling)
+        upheld(session, "220031", CEILING_PATH, RUSSELL_FREE_LINE, hold=True)
+
+    engine = make_engine_with_hospital(REAL_HOSPITAL)
+    with session_scope(engine) as session:
+        with_a_ceiling_from_the_free_care_line(session)
+        record_owner_rulings(session, {"220031": owner_ruling("discount", "70", ccn="220031")})
+        assert recheck_sheets(session, "MA") == []
+        [result] = withdraw_rejected(session, "MA")
+        assert (result.outcome, result.version) == ("skipped", 2)
+        latest, _ = repo.latest_sheet(session, "220031")
+        assert (latest.version, latest.status) == (2, SheetStatus.PUBLISHED)
+        assert latest.eligibility.assistance_ceiling_fpl.value == 70
+        # The audit disagrees with the owner: the owner hears of it, with the audit's words.
+        assert ruling_conflicts(session, "220031") == [
+            ruling_conflict(CEILING_FREE_BAND_REASON, "70", RUSSELL_FREE_LINE),
+            ruling_conflict(f"{AUDIT_FINDING_REASON} ({AUDIT_REASON})", "70", RUSSELL_FREE_LINE),
+            ruling_conflict(FREE_BAND_TOO_LOW, "70", RUSSELL_FREE_LINE),
+        ]
+        assert withdraw_rejected(session, "MA") == []  # filed once
+        assert len(ruling_conflicts(session, "220031")) == 3
+    # With no ruling the finding stands, and it holds the sheet.
+    engine = make_engine_with_hospital(REAL_HOSPITAL)
+    with session_scope(engine) as session:
+        with_a_ceiling_from_the_free_care_line(session)
+        [entry] = recheck_sheets(session, "MA")
+        assert entry.rejected == [(CEILING_PATH, AUDIT_FINDING_HOLD_REASON)]
+        [result] = withdraw_rejected(session, "MA")
+        assert result.outcome == "held"
+        latest, _ = repo.latest_sheet(session, "220031")
+        assert latest.eligibility.assistance_ceiling_fpl is None
+        assert ruling_conflicts(session, "220031") == []
+
+
+def test_a_build_that_reads_the_upheld_quote_again_is_rejected_and_other_words_are_judged_afresh():
+    engine = make_engine_with_hospital()
+    with session_scope(engine) as session:
+        upheld(session, "229999", FREE_PATH, FREE_CARE_QUOTE, hold=True)
+        result = build_hospital(session, FakeGateway(), FakeAI(), "229999", TODAY)
+        assert result.outcome == "held"
+        assert f"{FREE_PATH}: {AUDIT_FINDING_HOLD_REASON}" in result.notes
+        sheet, _ = repo.latest_sheet(session, "229999")
+        assert sheet.status is SheetStatus.HELD
+        assert sheet.eligibility.free_care_max_fpl is None
+        detail = review_detail(session, "229999", "verification")
+        assert [FREE_PATH, AUDIT_FINDING_HOLD_REASON] in detail["rejected"]
+        assert detail["audit_findings"] == in_the_audits_words(FREE_PATH)
+    # The finding was upheld on other words: this reading is judged as any other.
+    engine = make_engine_with_hospital()
+    with session_scope(engine) as session:
+        upheld(session, "229999", FREE_PATH, OTHER_SENTENCE, hold=True)
+        result = build_hospital(session, FakeGateway(), FakeAI(), "229999", TODAY)
+        assert result.outcome == "published"
+        sheet, _ = repo.latest_sheet(session, "229999")
+        assert sheet.eligibility.free_care_max_fpl.value == 250
+        assert "audit_findings" not in review_detail(session, "229999", "verification")
+
+
+def test_a_cross_check_reading_the_upheld_quote_cannot_dispute_the_primary():
+    # Without the finding, the tie-break sides with this cross-check and publishes 400
+    # (test_tiebreak_siding_with_the_secondary_publishes_its_value_and_quote).
+    engine = make_engine_with_hospital()
+    with session_scope(engine) as session:
+        upheld(session, "229999", FREE_PATH, DISCOUNT_QUOTE)
+        ai = FakeAI(free_limit_for_fast=("400", DISCOUNT_QUOTE), free_limit_for_tiebreak="400")
+        result = build_hospital(session, FakeGateway(), ai, "229999", TODAY)
+        assert result.outcome == "published"
+        assert any(
+            note.startswith("cross-check values ignored") and FREE_PATH in note
+            for note in result.notes
+        )
+        sheet, _ = repo.latest_sheet(session, "229999")
+        free = sheet.eligibility.free_care_max_fpl
+        assert (free.value, free.quote) == (250, FREE_CARE_QUOTE)
+        kinds = {item.kind for item in repo.open_review_items(session, "229999")}
+        assert not kinds & {"conflict", "tiebreak"}

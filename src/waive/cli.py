@@ -22,6 +22,7 @@ from waive.atlas.eve_refetch import (
     plan_refetch,
     run_refetch,
 )
+from waive.atlas.findings import load_findings, record_findings
 from waive.atlas.metrics import atlas_metrics, national_report, write_national_report
 from waive.atlas.overlays import run_overlay
 from waive.atlas.pipeline import (
@@ -357,6 +358,32 @@ def atlas_recheck(
             f"{'it' if one else 'them'}, then Confirm website or Wrong website in the admin "
             "console (/admin/review)"
         )
+
+
+@atlas_app.command("record-findings")
+def atlas_record_findings(
+    file: Path | None = typer.Option(  # noqa: B008
+        None,
+        "--file",
+        help="Upheld audit findings JSON (default WAIVE_AUDIT_FINDINGS, "
+        "data/atlas-audit/_findings.json)",
+    ),
+) -> None:
+    """Keep the upheld audit findings with their hospitals: one resolved audit_finding item for
+    each (CCN, field, quote) not recorded before, so a rerun records nothing. Every later
+    verification of those sheets reads them (a build, `waive atlas recheck` and `--withdraw`, the
+    admin's Confirm website), and rejects a field for as long as it quotes the words its finding
+    was upheld on. Run `waive atlas recheck --withdraw` next to take the fields off the sheets
+    now. No paid calls."""
+    settings = Settings()
+    path = file or settings.audit_findings
+    if not path.exists():
+        typer.echo(f"no audit findings file at {path}; nothing recorded")
+        raise typer.Exit(code=1)
+    findings = load_findings(path)
+    with session_scope(_engine(settings)) as session:
+        recorded = record_findings(session, findings)
+    typer.echo(f"recorded {recorded} audit findings from {path}")
 
 
 @atlas_app.command("import-eve")
