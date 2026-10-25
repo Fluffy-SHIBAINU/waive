@@ -96,33 +96,64 @@
 
 ### Task 5: Upheld audit findings, for readings no safe rule catches
 
+Rulings of 2026-10-24 (7.20.3), replacing this task's first draft:
+- Findings are stored in the database as resolved `audit_finding` review items, the way owner rulings are (`eve_import.record_owner_rulings` and `stored_ruling`), because the server's container image carries no `data/` folder. `data/atlas-audit/_findings.json` stays the private source of truth.
+- The 18 uninsured-only bands are **not** listed. Dropping such a band hides a discount from uninsured readers, Waive's main audience; showing it misleads only insured readers in that band. Fixing them takes a population label on discount bands, a schema change for a later task. The 7 "same wording, not caught" sheets wait for that task as well.
+- A finding says whether it holds the sheet (`hold`), instead of relying on the reason's membership in `HOLDING_REASONS`.
+
 **Files:**
-- Create `src/waive/atlas/findings.py`.
-- Modify `src/waive/config.py` (`audit_findings: Path = Path("data/atlas-audit/_findings.json")`), `src/waive/atlas/verify.py` (an `upheld` parameter on `verify_sheet`), and `src/waive/atlas/pipeline.py` (load the findings and pass them wherever `verify_sheet` is called: build, `withdraw_rejected`, `confirm_domain`).
-- Create the data file `data/atlas-audit/_findings.json` (private).
-- Tests: `tests/unit/test_findings.py`, `tests/unit/test_verify.py`, `tests/unit/test_pipeline.py`.
+- Create `src/waive/atlas/findings.py` and `scripts/write_audit_findings.py` (one-off; writes the data file from the stored quotes).
+- Create the data file `data/atlas-audit/_findings.json` (private: the publish script strips `data/`).
+- Modify:
+  - `src/waive/config.py`: `audit_findings: Path = Path("data/atlas-audit/_findings.json")`.
+  - `src/waive/atlas/verify.py`: an `upheld` parameter on `verify_sheet`, and the two reasons.
+  - `src/waive/atlas/pipeline.py`: pass `upheld=stored_findings(session, ccn)` wherever `verify_sheet` judges a stored hospital's sheet (build, `withdraw_rejected`, `confirm_domain`, recheck).
+  - `src/waive/cli.py`: `waive atlas record-findings`.
+- Tests: `tests/unit/test_findings.py`, `tests/unit/test_verify.py`, `tests/unit/test_pipeline.py`, `tests/unit/test_cli*.py`.
 
 **Interfaces:**
-- Produces: `load_findings(path: Path) -> dict[str, dict[str, Finding]]`, keyed by CCN, then field path. `Finding` is a frozen dataclass with `quote_sha256: str`, `reason: str`, `audit: str` and `upheld_by: str`. A missing file gives `{}`, and an entry whose JSON is malformed is skipped with a logged warning.
-- `quote_key(quote: str) -> str` is the SHA-256 of `normalize(quote)`.
-- `verify_sheet(..., upheld: Mapping[str, Finding] | None = None)`: right after the set-aside check, a field whose path is in `upheld` and whose `quote_key` matches is rejected with `f"an audit found this reading wrong: {finding.reason}"`. The reason holds the sheet when `finding.reason` is itself in `HOLDING_REASONS`, so Novant's `INSURED_TABLE_REASON` keeps today's behaviour.
-- A rebuild that quotes something else is judged afresh: the hash no longer matches.
-- File entries: `{"ccn", "field", "quote_sha256", "reason", "audit", "upheld_by"}`. Write them from the stored quotes with a one-off script (no hand-typed hashes), only for findings two readers upheld:
-  - the 18 uninsured-only bands (FL 100057, 100072, 100109, 100118; GA 111330; NC 340004, 340047, 340096, 340119; VA 490004, 490013, 490044, 490046, 490057, 490077, 490093, 490113, 490119), reason "the band is for uninsured patients only, and insured patients get other help";
-  - NE 281320 (the scale is reachable only below 100% FPL);
-  - MT 271329 (rows paired one column off);
-  - LA 190060 (free care from the Ryan White HIV schedule);
-  - NH 301309 (the two-level policy's ceiling is not free care);
-  - Novant 340014, 340015, 340053 and 340171, tiers and free care, `INSURED_TABLE_REASON` (task 7.17.10).
-  The 7 "same wording, not caught" sheets of the uninsured-band diagnosis (FL 100014, 100364; TX 450152; VA 490130, 490143; CA 050625; OH 361322) are added only after a reader and a skeptic uphold each one.
+- `Finding`: a frozen dataclass with fields
+  - `quote_sha256: str`;
+  - `reason: str` (the finding's own words);
+  - `hold: bool`;
+  - `audit: str`;
+  - `upheld_by: str`.
+- `quote_key(quote: str) -> str` is the SHA-256 hex of `normalize(quote)`.
+- `load_findings(path: Path) -> dict[str, dict[str, Finding]]`, keyed by CCN, then field path. A missing file gives `{}`, and a malformed entry is skipped with a logged warning.
+- `record_findings(session, findings: Mapping[str, Mapping[str, Finding]]) -> int`: one resolved `audit_finding` item per (ccn, field, quote_sha256). It is idempotent, so a rerun records nothing, and it returns how many it recorded.
+- `stored_findings(session, ccn: str) -> dict[str, Finding]`: the newest finding per field.
+- `verify.py`:
+  - `AUDIT_FINDING_REASON = "an audit upheld that this reading is wrong"` and `AUDIT_FINDING_HOLD_REASON = "an audit upheld that this reading is wrong; a person must fix it"`. The hold reason is in `HOLDING_REASONS`.
+  - `verify_sheet(..., upheld: Mapping[str, Finding] | None = None)`: right after the set-aside check, a field whose path is in `upheld` and whose `quote_key` matches is rejected. It gets the hold reason when `finding.hold` is true, the plain reason otherwise. The finding's own `reason` must reach the admin, in the rejection text or in the verification item, within `cli.NOTES_CHARS`.
+  - A rebuild that quotes something else is judged afresh: the hash no longer matches.
+- `waive atlas record-findings [--file PATH]` records the file's entries and prints the count.
+- File entries: `{"ccn", "field", "quote_sha256", "reason", "hold", "audit", "upheld_by"}`. The script writes them from each sheet's latest stored quote (no hand-typed hashes):
+  - **Novant 340014, 340015, 340053, 340171:** `eligibility.discount_tiers` and `eligibility.free_care_max_fpl` where the latest version carries them.
+    - reason: "the table is for insured patients only; uninsured patients get a 100% adjustment"
+    - hold: false; audit "task 7.17.10"; upheld_by "six review rounds".
+  - **NE 281320, `eligibility.discount_tiers`:**
+    - reason: "the policy gives this scale only to the Financially Indigent, whom it defines as at or below 100% FPL"
+    - hold: true.
+  - **MT 271329, `eligibility.discount_tiers`:**
+    - reason: "the discount row is paired one column off the FPL row"
+    - hold: true.
+  - **LA 190060, `eligibility.free_care_max_fpl`:**
+    - reason: "the limit comes from the Ryan White HIV clinic schedule; the general table gives free care only to 138%"
+    - hold: true.
+  - **NH 301309, `eligibility.free_care_max_fpl`:**
+    - reason: "400% is the cutoff for any help in a two-level policy, not the free-care limit"
+    - hold: true.
+  - The last four have audit "publication audit 2 (2026-10-24)" and upheld_by "auditor and skeptic".
 
 - [ ] **Step 1: Failing tests.**
-  - `load_findings`: missing file, a good entry, a malformed one.
-  - `verify_sheet`: rejects on a hash match, ignores a changed quote, holds for a holding reason.
-  - Pipeline: `withdraw_rejected` drops a listed field on a published sheet and republishes, and an owner ruling still wins.
+  - `load_findings`: a missing file, a good entry, a malformed one.
+  - `record_findings` and `stored_findings`: idempotent; the newest per field wins.
+  - `verify_sheet`: rejects on a hash match; ignores a changed quote; holds only when `hold`.
+  - Pipeline: `withdraw_rejected` drops a listed field on a published sheet and republishes it (or holds it for a hold finding), and an owner ruling still wins.
+  - The CLI command records and reports the count.
 - [ ] **Step 2–3:** run (fails), then implement; write the data file with the script.
-- [ ] **Step 4: Gate**, then the dry check: exactly the listed sheets' fields, nothing else.
-- [ ] **Step 5: Commit** `feat(atlas): upheld audit findings reject a field for as long as its quote stands` (the data file is committed to the private repository only, by the usual commit; the publish script strips `data/`).
+- [ ] **Step 4: Gate**, then the dry check: record the findings into a scratch copy of the atlas, then run `scripts/audit_rules_check.py --db <that copy> --all --compare-to main`. It must show exactly the listed sheets' fields (and holds), nothing else.
+- [ ] **Step 5: Commit** `feat(atlas): upheld audit findings reject a field for as long as its quote stands`.
 
 ### Task 6: Recheck, exports, report
 

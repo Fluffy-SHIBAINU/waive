@@ -116,6 +116,11 @@ class Settings(BaseSettings):
     # read this file (the console's Rebuild button, `waive learn rebuild`, the refresh and the
     # scheduler) find them.
     eve_decisions: Path = Path("data/atlas-eve/_decisions.json")
+    # Upheld audit findings (task 7.20.5): a JSON list of {ccn, field, quote_sha256, reason, hold,
+    # audit, upheld_by}, readings no safe rule catches. `waive atlas record-findings` stores them
+    # with their hospitals, where every verification of a stored sheet reads them; the file itself
+    # is private (data/) and the container image carries none.
+    audit_findings: Path = Path("data/atlas-audit/_findings.json")
 
     # Phase 10: the hospital ledger. Downloads of public files land under `ledger_dir`, never in
     # the repository. The scout queue multiplies a hospital's priority by

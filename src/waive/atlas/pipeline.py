@@ -32,6 +32,7 @@ from waive.atlas.discover import (
 )
 from waive.atlas.eve_import import keep_owner_decision, ruled_ceiling, stored_ruling
 from waive.atlas.fetch import is_asset_host
+from waive.atlas.findings import Finding, stored_findings
 from waive.atlas.publish import (
     carry_over_reported,
     conflict_reason,
@@ -62,6 +63,8 @@ from waive.atlas.structure import (
 )
 from waive.atlas.tavily_gateway import Depth, TavilyGateway
 from waive.atlas.verify import (
+    AUDIT_FINDING_REASON,
+    AUDIT_FINDING_REASONS,
     CEILING_FREE_BAND_REASON,
     DENTAL_REASON,
     FOREIGN_OWNER_REASON,
@@ -1165,10 +1168,12 @@ def _structure_and_verify(
     today: date,
     result: BuildResult,
     decision: Mapping[str, Any] | None = None,
+    upheld: Mapping[str, Finding] | None = None,
 ) -> tuple[ProcedureSheet, list[str]] | None:
     """The primary draft, held to the owner's ruling, trimmed to the spans the sources contain,
-    verified and stripped of rejected fields, with the reasons an admin must look first (holds).
-    None when the structurer gave nothing usable; `result` then carries the failed outcome."""
+    verified (with the hospital's upheld audit findings, `upheld`) and stripped of rejected
+    fields, with the reasons an admin must look first (holds). None when the structurer gave
+    nothing usable; `result` then carries the failed outcome."""
     ccn = hospital.ccn
     texts = {source.id: text for source, text in sources_with_text}
     try:
@@ -1187,11 +1192,12 @@ def _structure_and_verify(
     sheet = _apply_owner_decision(session, ccn, sheet, decision, result)
     sheet, pruned = _ground(sheet, texts)
     skipped = [*skipped, *pruned]
-    report, overruled = _keep_owner_ruled_ceiling(sheet, verify_sheet(sheet, texts), decision)
+    report, overruled = _verified(sheet, texts, decision, upheld)
     _record_ruling_conflicts(session, ccn, overruled, result.notes)
     if skipped or report.rejected:
+        detail = {"skipped": skipped, "rejected": report.rejected}
         repo.add_review_item(
-            session, ccn, "verification", {"skipped": skipped, "rejected": report.rejected}
+            session, ccn, "verification", {**detail, **_audit_detail(upheld, report.rejected)}
         )
         result.notes.extend(skipped)
         result.notes.extend(f"{path}: {reason}" for path, reason in report.rejected)
@@ -1297,6 +1303,61 @@ def _keep_owner_ruled_ceiling(
     return kept, [_ruling_conflict(sheet, decision, reason) for _, reason in overridden]
 
 
+def _verified(
+    sheet: ProcedureSheet,
+    texts: dict[str, str],
+    decision: Mapping[str, Any] | None,
+    upheld: Mapping[str, Finding] | None,
+    set_aside: Mapping[str, str] | None = None,
+) -> tuple[VerificationReport, list[dict[str, Any]]]:
+    """verify_sheet over `sheet` with the hospital's upheld audit findings (`upheld`,
+    findings.stored_findings), held to the owner's ruling (_keep_owner_ruled_ceiling), and the
+    conflicts that go to the owner. The ruling wins over a finding as it does over the free-band
+    reading: a finding on the ceiling the ruling made rejects nothing, and once the ceiling is
+    kept the finding goes to the owner as a conflict, in the audit's own words. A finding never
+    writes a value, so there is nothing else for a ruling to win over: a value the owner ruled
+    out is gone before verification (keep_owner_decision), and an `accept` ruling is left to the
+    verifier, findings included."""
+    upheld = dict(upheld or {})
+    ceiling = sheet.eligibility.assistance_ceiling_fpl
+    spared = upheld.get(CEILING_PATH)
+    if (
+        spared is None
+        or ceiling is None
+        or _owner_ruled_ceiling(sheet, decision) is None
+        or not spared.matches(ceiling.quote or "")
+    ):
+        spared = None
+    else:
+        del upheld[CEILING_PATH]
+    report, conflicts = _keep_owner_ruled_ceiling(
+        sheet, verify_sheet(sheet, texts, set_aside, upheld), decision
+    )
+    if spared is not None and CEILING_PATH in report.accepted:
+        reason = f"{AUDIT_FINDING_REASON} ({spared.reason})"
+        conflicts = [*conflicts, _ruling_conflict(sheet, decision, reason)]
+    return report, conflicts
+
+
+def _audit_detail(
+    upheld: Mapping[str, Finding] | None, rejected: list[tuple[str, str]]
+) -> dict[str, Any]:
+    """The upheld audit findings behind `rejected`, in the audit's own words, for the review
+    item that records the rejections (`audit_findings`, by field path), or nothing: the reason is
+    the finding's, too long for the notes the withdraw table shows (verify.AUDIT_FINDING_REASON)."""
+    upheld = upheld or {}
+    found = {
+        path: {
+            "reason": upheld[path].reason,
+            "audit": upheld[path].audit,
+            "upheld_by": upheld[path].upheld_by,
+        }
+        for path, reason in rejected
+        if reason in AUDIT_FINDING_REASONS and path in upheld
+    }
+    return {"audit_findings": found} if found else {}
+
+
 def _ruled_ceiling_problems(
     sheet: ProcedureSheet, decision: Mapping[str, Any] | None
 ) -> tuple[Decimal | None, list[dict[str, Any]]]:
@@ -1354,11 +1415,12 @@ def _tiebreak(
     conflicts: list[str],
     result: BuildResult,
     decision: Mapping[str, Any] | None = None,
+    upheld: Mapping[str, Finding] | None = None,
 ) -> tuple[ProcedureSheet, list[str]]:
     """A third model settles the critical fields the first two dispute (task 2.8j). Best effort
     like the cross-check: when its call fails, the conflicts stand and the primary is kept. Its
-    read is held to the owner's ruling like the other two, or it could not agree with a primary
-    that was."""
+    read is held to the owner's ruling and the upheld audit findings like the other two, or it
+    could not agree with a primary that was."""
     ccn = hospital.ccn
     try:
         third, _ = structure_sheet(ai, "tiebreak", hospital, sources_with_text, today)
@@ -1370,7 +1432,7 @@ def _tiebreak(
     merged, remaining, detail = resolve_conflicts(primary, secondary, third, conflicts)
     texts = {source.id: text for source, text in sources_with_text}
     merged, _pruned = _ground(merged, texts)
-    report, _overruled = _keep_owner_ruled_ceiling(merged, verify_sheet(merged, texts), decision)
+    report, _overruled = _verified(merged, texts, decision, upheld)
     if report.rejected:
         # The primary was verified before, so a rejection here is a cross-check field whose quote
         # does not hold up; it settles nothing, the primary's field returns and the conflict stands.
@@ -1456,6 +1518,9 @@ def build_hospital(
         # decision: the admin console's Rebuild button, `waive learn rebuild`, the refresh and the
         # scheduler pass none, and the server has no decisions file. A decision passed in wins.
         decision = stored_ruling(session, ccn)
+    # The audit findings upheld on this hospital's sheet, wherever the build runs (no data/ folder
+    # on the server): a model that reads a finding's quote again reads it wrong again.
+    upheld = stored_findings(session, ccn)
 
     if not row.website_domain:
         found = discover_domain(gateway, repo.hospital_ref(row), rejected_domains(session, ccn))
@@ -1546,7 +1611,7 @@ def build_hospital(
     detached = considered - {source.id for source, _ in [*sources_with_text, *translations]}
 
     first_pass = _structure_and_verify(
-        session, ai, hospital, sources_with_text, today, result, decision
+        session, ai, hospital, sources_with_text, today, result, decision, upheld
     )
     if first_pass is None:
         _hold_without(session, ccn, detached, result)
@@ -1567,7 +1632,7 @@ def build_hospital(
             translations = [*translations, *shared_translations]
             detached |= lent - {source.id for source, _ in [*sources_with_text, *translations]}
             second_pass = _structure_and_verify(
-                session, ai, hospital, sources_with_text, today, result, decision
+                session, ai, hospital, sources_with_text, today, result, decision, upheld
             )
             if second_pass is None:
                 _hold_without(session, ccn, detached, result)
@@ -1591,12 +1656,11 @@ def build_hospital(
             # A disagreement only counts when the cross-check's own quote verifies; an
             # ungrounded value (for example a bare "300%") cannot veto a verified primary. The
             # cross-check is held to the owner's ruling like the primary, or it would dispute the
-            # ceiling the ruling made of a value both models read.
+            # ceiling the ruling made of a value both models read, and to the upheld findings, or
+            # a reading an audit found wrong would dispute the primary.
             secondary, _ = keep_owner_decision(secondary, decision)
             secondary, _pruned = _ground(secondary, texts)
-            checked, _overruled = _keep_owner_ruled_ceiling(
-                secondary, verify_sheet(secondary, texts), decision
-            )
+            checked, _overruled = _verified(secondary, texts, decision, upheld)
             ungrounded = [path for path, _ in checked.rejected]
             if ungrounded:
                 secondary = drop_fields(secondary, ungrounded)
@@ -1623,6 +1687,7 @@ def build_hospital(
                     conflicts,
                     result,
                     decision,
+                    upheld,
                 )
             if conflicts:
                 result.notes.append("critical fields disagree: " + ", ".join(conflicts))
@@ -1842,9 +1907,8 @@ def recheck_sheets(session: Session, state: str | None = None) -> list[Recheck]:
         texts = {source.id: text for source, text in sources}
         set_aside = _set_aside_for(session, row, sources, registries[row.state])
         decision = stored_ruling(session, row.ccn)
-        report, _overruled = _keep_owner_ruled_ceiling(
-            sheet, verify_sheet(sheet, texts, set_aside), decision
-        )
+        upheld = stored_findings(session, row.ccn)
+        report, _overruled = _verified(sheet, texts, decision, upheld, set_aside)
         rejected = list(report.rejected)
         if sheet.status is SheetStatus.PUBLISHED:
             # The income rules left once the rejected fields go, as withdraw_rejected judges them.
@@ -1896,9 +1960,8 @@ def withdraw_rejected(
         grounded, pruned = _ground(sheet, texts)
         set_aside = _set_aside_for(session, row, sources, registries[row.state])
         decision = stored_ruling(session, row.ccn)
-        report, overruled = _keep_owner_ruled_ceiling(
-            grounded, verify_sheet(grounded, texts, set_aside), decision
-        )
+        upheld = stored_findings(session, row.ccn)
+        report, overruled = _verified(grounded, texts, decision, upheld, set_aside)
         withdrawn = drop_fields(grounded, [path for path, _ in report.rejected])
         ruled, spared = _ruled_ceiling_problems(withdrawn, decision)
         conflict_notes: list[str] = []
@@ -1949,8 +2012,9 @@ def withdraw_rejected(
             else SheetStatus.HELD
         )
         if pruned or report.rejected:
+            detail = {"pruned": pruned, "rejected": report.rejected}
             repo.add_review_item(
-                session, row.ccn, "recheck", {"pruned": pruned, "rejected": report.rejected}
+                session, row.ccn, "recheck", {**detail, **_audit_detail(upheld, report.rejected)}
             )
         published = publish_sheet(session, withdrawn.model_copy(update={"status": status}))
         result.outcome = "published" if status is SheetStatus.PUBLISHED else "held"
@@ -2068,17 +2132,17 @@ def confirm_domain(session: Session, ccn: str, domain: str) -> BuildResult:
     texts = {source.id: text for source, text in sources}
     grounded, pruned = _ground(sheet, texts)
     decision = stored_ruling(session, ccn)
+    upheld = stored_findings(session, ccn)
     set_aside = _set_aside_for(session, row, sources, repo.list_hospitals(session, state=row.state))
-    report, overruled = _keep_owner_ruled_ceiling(
-        grounded, verify_sheet(grounded, texts, set_aside), decision
-    )
+    report, overruled = _verified(grounded, texts, decision, upheld, set_aside)
     result.notes.extend(pruned)
     result.notes.extend(f"{path}: {reason}" for path, reason in report.rejected)
     # Read before this re-check files its own item: what it rejects is noted above, not recorded.
     disputed, recorded = _recorded_holds(session, ccn, report.accepted)
     if pruned or report.rejected:
+        detail = {"pruned": pruned, "rejected": report.rejected}
         repo.add_review_item(
-            session, ccn, "recheck", {"pruned": pruned, "rejected": report.rejected}
+            session, ccn, "recheck", {**detail, **_audit_detail(upheld, report.rejected)}
         )
     _file_patient_share_table(
         session, ccn, grounded, _holding_reasons(report.rejected, report.accepted)
