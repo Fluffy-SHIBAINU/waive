@@ -33,6 +33,7 @@ from waive.dbcopy import (
     COPIED_TABLES,
     EVE_STATES,
     EXCLUDED_TABLES,
+    KEPT_DECISION,
     LIVE_REVIEW_KINDS,
     SCOUTED_STATES,
     STATE_LEFT_ALONE,
@@ -46,6 +47,7 @@ from waive.dbcopy import (
     StatesRefused,
     TargetChanged,
     TargetOnlyItem,
+    TargetOnlyItems,
     TargetOnlySheet,
     TargetOnlySheets,
     WebsiteChange,
@@ -217,11 +219,11 @@ def seed_vm(engine):
                 sheet(4, AK, 1, "draft", 200, VM_DAY),  # the same as the Mac's version 1
                 sheet(5, AK_TARGET_ONLY, 1, "held", 100, VM_DAY),
                 item(1, CA, "domain_unconfirmed", VM_DAY),
-                item(2, AK, "domain", VM_DAY),  # resolved on the Mac since
+                item(2, AK, "place_unconfirmed", VM_DAY),  # the same as the Mac's
                 item(3, None, "scout_request", VM_DAY),
                 item(4, AK_TARGET_ONLY, "domain", VM_DAY),
                 item(5, AK, "rescout_request", VM_DAY),  # a reader's outcome on the live site
-                item(6, AK, "place_unconfirmed", VM_DAY),  # the same as the Mac's
+                item(6, AK, "domain", VM_DAY, status="resolved"),  # the same as the Mac's
                 ContributionRow(
                     id=1,
                     ccn=AK,
@@ -489,22 +491,21 @@ def test_rows_are_diffed_and_only_the_differences_written(mac, vm):
     assert report.diff == {
         "hospital_sources": {AK: RowDiff(1, 1, 1), AK_NEW: RowDiff(0, 1, 0)},
         "sheets": {AK: RowDiff(1, 1, 0), AK_NEW: RowDiff(0, 1, 0)},
-        "review_items": {AK: RowDiff(1, 2, 1, kept=1), AK_NEW: RowDiff(0, 1, 0)},
+        "review_items": {AK: RowDiff(2, 1, 0, kept=1), AK_NEW: RowDiff(0, 1, 0)},
     }
     assert report.inserted == {
         "hospital_sources": {"AK": 2},
         "sheets": {"AK": 2},
-        "review_items": {"AK": 3},
+        "review_items": {"AK": 2},
     }
     assert report.deleted == {
         "hospital_sources": {"AK": 1},
         "sheets": {"AK": 0},
-        "review_items": {"AK": 1},
+        "review_items": {"AK": 0},
     }
     assert report.source_live_items == 1
     assert report.target_only_items == (
-        TargetOnlyItem(AK, "domain", "open", VM_STAMP, kept=False),
-        TargetOnlyItem(AK, "rescout_request", "open", VM_STAMP, kept=True),
+        TargetOnlyItem(AK, "rescout_request", "open", VM_STAMP, kept="the live site's own"),
     )
     assert report.ccns == {"AK": (AK, AK_NEW)}
     assert report.target_only_hospitals == 1 and report.states == ("AK",)
@@ -526,14 +527,14 @@ def test_review_items_keep_the_sources_order_so_the_newest_ruling_still_wins(mac
         session.add_all([ruling(9, "old", VM_DAY), ruling(10, "new", MAC_DAY)])
     with session_scope(vm) as session:  # the old one resolved there, the new one the same
         session.add_all([ruling(7, "old", VM_DAY, "resolved"), ruling(8, "new", MAC_DAY)])
-    report = copy_states(mac, vm, ["AK"])
+    report = copy_states(mac, vm, ["AK"], allow_target_only_items=True)
     with session_scope(vm) as session:
         assert stored_ruling(session, AK) == {"ruling": "new"}  # the newest by id, as in the source
     rulings = "SELECT detail, status FROM review_items WHERE kind = 'owner_ruling' ORDER BY id"
     assert raw(vm, rulings) == raw(mac, rulings)
     # The new ruling was alike on both sides, but follows an item that changed: it is written
     # again after it, in the source's order.
-    assert report.diff["review_items"][AK] == RowDiff(1, 3, 2, kept=1, rewritten=1)
+    assert report.diff["review_items"][AK] == RowDiff(2, 2, 1, kept=1, rewritten=1)
 
 
 def test_a_second_copy_changes_nothing(mac, vm):
@@ -578,6 +579,7 @@ def test_websites_change_but_never_lose_a_confirmed_or_known_value(mac, vm):
     assert report.hospitals_updated == {"AK": 1, "WY": 0}  # Wyoming's website was the same
     assert report.hospitals_inserted == {"AK": 1, "WY": 0}
     assert report.ccns == {"AK": (AK, AK_NEW), "WY": (WY,)}  # kept websites touch nothing
+    assert report.hospitals_skipped == (AK_CONFIRMED,)  # another domain confirmed there
 
 
 def test_a_confirmed_website_is_never_lowered_even_on_the_same_domain(mac, vm):
@@ -611,6 +613,89 @@ def test_a_document_the_target_holds_with_another_hash_stops_the_copy(mac, vm):
         with pytest.raises(DocumentConflict, match="fap-ak"):
             copy_states(mac, vm, ["AK"], **options)
     assert snapshot(vm) == before
+
+
+def decision(item_id, ccn, kind, detail, status="open"):
+    return ReviewItemRow(
+        id=item_id, ccn=ccn, kind=kind, detail=detail, status=status, created_at=VM_DAY
+    )
+
+
+def test_review_items_only_the_target_holds_stop_the_copy_unless_allowed(mac, vm):
+    with session_scope(vm) as session:
+        session.add_all(
+            [
+                item(9, AK, "recheck", VM_DAY),  # a rebuild in the VM's console
+                # The admin's website decisions: kept even when deleting is allowed.
+                decision(10, AK, "website_confirmed", {"domain": "x", "previous_confidence": 0.6}),
+                decision(11, AK, "domain", {"found": None, "cleared": "old-site.org"}),
+            ]
+        )
+    before = snapshot(vm)
+    for options in ({}, {"rehearse": True}):
+        with pytest.raises(TargetOnlyItems, match=f"{AK} recheck"):
+            copy_states(mac, vm, ["AK"], **options)
+    dry = copy_states(mac, vm, ["AK"], dry_run=True)  # lists them, refuses nothing
+    assert snapshot(vm) == before
+    assert dry.refuses and not dry.target_only_sheets
+    assert dry.target_only_items == (
+        TargetOnlyItem(AK, "rescout_request", "open", VM_STAMP, kept="the live site's own"),
+        TargetOnlyItem(AK, "recheck", "open", VM_STAMP),
+        TargetOnlyItem(AK, "website_confirmed", "open", VM_STAMP, kept=KEPT_DECISION),
+        TargetOnlyItem(AK, "domain", "open", VM_STAMP, kept=KEPT_DECISION),
+    )
+
+    report = copy_states(mac, vm, ["AK"], allow_target_only_items=True)
+    assert not report.refuses
+    kinds = raw(vm, "SELECT id, kind FROM review_items WHERE ccn = ? AND id > 8 ORDER BY id", (AK,))
+    assert kinds[:2] == [(10, "website_confirmed"), (11, "domain")]  # the recheck went
+    assert "recheck" not in {kind for _, kind in kinds}
+    assert report.diff["review_items"][AK] == RowDiff(2, 1, 1, kept=3)
+
+
+def test_a_website_the_admin_rejected_there_is_kept_and_its_hospital_left_alone(mac, vm):
+    rejected = "020007"
+    with session_scope(mac) as session:  # the Mac still has the site the admin rejected
+        session.add(hospital(rejected, "AK", "FICTIONAL BETHEL HOSPITAL", "wrong-site.org", 0.9))
+        session.flush()
+        session.add_all(
+            [
+                sheet(9, rejected, 1, "published", 300, MAC_DAY),
+                item(9, rejected, "eve-import", MAC_DAY),
+            ]
+        )
+    link(mac, [(rejected, "fap-ak")])
+    with session_scope(vm) as session:  # reject_domain: blanked, held, a `domain` item filed
+        session.add(hospital(rejected, "AK", "FICTIONAL BETHEL HOSPITAL"))
+        session.flush()
+        cleared = {"found": None, "cleared": "wrong-site.org", "reason": "not its site"}
+        session.add_all(
+            [sheet(9, rejected, 1, "held", 300, VM_DAY), decision(9, rejected, "domain", cleared)]
+        )
+    before = rows_of(vm, [rejected])
+    report = copy_states(mac, vm, ["AK"])  # refuses nothing: the hospital is not written at all
+    assert rows_of(vm, [rejected]) == before
+    assert website(vm, rejected) == (None, None)
+    assert (
+        WebsiteChange(
+            rejected, None, None, "wrong-site.org", 0.9, "the admin rejected wrong-site.org"
+        )
+        in report.websites_kept
+    )
+    assert report.hospitals_skipped == (AK_CONFIRMED, rejected)
+    assert all(rejected not in per_ccn for per_ccn in report.diff.values())
+    assert rejected not in report.newly_public
+
+
+def test_a_hospital_whose_admin_confirmed_another_website_there_is_left_alone(mac, vm):
+    with session_scope(mac) as session:  # built here from mac-guess.org
+        session.add(sheet(9, AK_CONFIRMED, 1, "published", 300, MAC_DAY))
+    with session_scope(vm) as session:  # built there from confirmed.org
+        session.add(sheet(9, AK_CONFIRMED, 1, "published", 200, VM_DAY))
+    before = rows_of(vm, [AK_CONFIRMED])
+    report = copy_states(mac, vm, ["AK"])  # its VM-only sheet refuses nothing: it is skipped
+    assert rows_of(vm, [AK_CONFIRMED]) == before
+    assert AK_CONFIRMED in report.hospitals_skipped and not report.target_only_sheets
 
 
 def test_sheets_only_the_target_holds_stop_the_copy_unless_allowed(mac, vm):
@@ -742,11 +827,11 @@ def test_a_target_row_gone_before_its_delete_stops_the_copy(mac, vm, monkeypatch
     apply = dbcopy._apply_states
 
     def meanwhile(read, write, plan, batch_size):
-        write_raw(vm, "DELETE FROM review_items WHERE ccn = ? AND kind = 'domain'", (AK,))
+        write_raw(vm, "DELETE FROM hospital_sources WHERE ccn = ? AND source_id = 'fap-old'", (AK,))
         return apply(read, write, plan, batch_size)
 
     monkeypatch.setattr(dbcopy, "_apply_states", meanwhile)
-    with pytest.raises(TargetChanged, match="review_items"):
+    with pytest.raises(TargetChanged, match="hospital_sources"):
         copy_states(mac, vm, ["AK"])
     # Only the other process's delete happened: the copy wrote nothing.
     assert raw(vm, "SELECT count(*) FROM sheets WHERE ccn = ?", (AK,)) == [(1,)]
@@ -830,25 +915,26 @@ def test_the_command_dry_run_prints_the_diff_and_writes_nothing(local, vm):
         "source_docs: 2 added, 1 already present",
         "hospital_sources: 1 identical, 3 inserted, 1 deleted",
         "sheets: 1 identical, 3 inserted, 0 deleted",
-        "review_items: 1 identical, 4 inserted, 1 deleted, 1 kept (the live site's own); "
-        "1 of the source's live-site item(s) not copied",
-        "Target-only review items (2):",
-        f"  {AK} domain open {VM_STAMP}: deleted",
+        "review_items: 2 identical, 3 inserted, 0 deleted, 1 kept (the live site's own or "
+        "the admin's website decisions); 1 of the source's live-site item(s) not copied",
+        "Target-only review items (1):",
         f"  {AK} rescout_request open {VM_STAMP}: kept, the live site's own",
+        f"Skipped hospitals (1): {AK_CONFIRMED} (confirmed on the target); none of their rows "
+        "are written",
         "Target-only sheets (0)",
         f"Newly public sheets (2): {AK}, {AK_NEW}",
         "No longer public (0)",
-        f"  {AK} AK: hospital_sources =1 +1 -1; sheets =1 +1 -0; review_items =1 +2 -1 (kept 1)",
+        f"  {AK} AK: hospital_sources =1 +1 -1; sheets =1 +1 -0; review_items =2 +1 -0 (kept 1)",
         f"  {WY} WY: hospital_sources =0 +1 -0; sheets =0 +1 -0; review_items =0 +1 -0",
         "AK: 2 hospital(s); 1 website(s) updated, 1 hospital(s) inserted; "
-        "hospital_sources +2 -1; sheets +2 -0; review_items +3 -1",
+        "hospital_sources +2 -1; sheets +2 -0; review_items +2 -0",
         "1 target hospital(s) in these states that the source lacks",
         "Dry run: nothing was written.",
     ):
         assert line in out, line
     assert NINE in out and "contributions" in out
     assert out.strip().splitlines()[-1] == (
-        "Would copy 3 hospital(s) in 2 of 42 state(s): sheets +3 -0, review_items +4 -1, "
+        "Would copy 3 hospital(s) in 2 of 42 state(s): sheets +3 -0, review_items +3 -0, "
         "hospital_sources +3 -1, 2 document(s) added, 1 website(s) updated (2 kept), "
         "1 hospital(s) inserted, 2 sheet(s) newly public."
     )
@@ -889,8 +975,8 @@ def test_the_command_refuses_target_only_sheets_unless_allowed(local, vm):
         dry.output.strip()
         .splitlines()[-1]
         .endswith(
-            "A real run refuses: 1 sheet version(s) only the target holds; "
-            "--allow-target-only-sheets replaces them."
+            "A real run refuses: 1 sheet version(s) only the target holds "
+            "(--allow-target-only-sheets replaces them)."
         )
     )
     result = run("--states", "AK", "--yes", "--to", local)
@@ -899,6 +985,28 @@ def test_the_command_refuses_target_only_sheets_unless_allowed(local, vm):
     assert snapshot(vm) == before
     result = run("--states", "AK", "--yes", "--allow-target-only-sheets", "--to", local)
     assert result.exit_code == 0, result.output
+
+
+def test_the_command_refuses_target_only_items_unless_allowed(local, vm):
+    with session_scope(vm) as session:
+        session.add(item(9, AK, "recheck", VM_DAY))
+    before = snapshot(vm)
+    dry = run("--states", "AK", "--dry-run", "--to", local)
+    assert dry.exit_code == 0, dry.output
+    assert f"  {AK} recheck open {VM_STAMP}: deleted" in dry.output
+    assert "  A real run refuses these; --allow-target-only-items deletes them." in dry.output
+    last = dry.output.strip().splitlines()[-1]
+    assert last.endswith(
+        "A real run refuses: 1 review item(s) only the target holds "
+        "(--allow-target-only-items deletes them)."
+    )
+    result = run("--states", "AK", "--yes", "--to", local)
+    assert result.exit_code == 1 and f"{AK} recheck" in result.output
+    assert "nothing was written" in result.output
+    assert snapshot(vm) == before
+    result = run("--states", "AK", "--yes", "--allow-target-only-items", "--to", local)
+    assert result.exit_code == 0, result.output
+    assert raw(vm, "SELECT count(*) FROM review_items WHERE kind = 'recheck'") == [(0,)]
 
 
 def test_the_command_refuses_a_scouted_state_and_names_the_nine(local, vm):
@@ -957,6 +1065,7 @@ def test_the_command_prints_the_target_without_user_or_password(local, monkeypat
         "dry_run": True,
         "rehearse": False,
         "allow_target_only_sheets": False,
+        "allow_target_only_items": False,
     }
 
 

@@ -186,9 +186,10 @@ def reset_sequences(
     collide with one. Returns the statements run; none elsewhere, as SQLite takes the next id
     from the table itself.
 
-    `forward_only`, for a database the app is writing to: a sequence already past the table's
-    highest id stays where it is, since the ids between may belong to rows another session has
-    not committed yet."""
+    `forward_only`, for a database the app is writing to: the sequence is set only while it is
+    behind the table (its last value below the highest id). One level with the table or past it
+    is never touched, so a value another session has just taken from it, committed or not, is
+    never handed out again."""
     if connection.dialect.name != "postgresql":
         return []
     quote = connection.dialect.identifier_preparer.quote
@@ -199,11 +200,12 @@ def reset_sequences(
             continue  # text and composite keys have no sequence
         name, column = table.name, keys[0].name  # our own metadata, not input
         sequence = f"pg_get_serial_sequence('{name}', '{column}')"
-        after_table = f"COALESCE((SELECT MAX({quote(column)}) FROM {quote(name)}), 0) + 1"
+        highest = f"COALESCE((SELECT MAX({quote(column)}) FROM {quote(name)}), 0)"
+        statement = f"SELECT setval({sequence}, {highest} + 1, false)"
         if forward_only:
-            after_sequence = f"COALESCE(pg_sequence_last_value({sequence}::regclass), 0) + 1"
-            after_table = f"GREATEST({after_table}, {after_sequence})"
-        statements.append(f"SELECT setval({sequence}, {after_table}, false)")
+            last = f"COALESCE(pg_sequence_last_value({sequence}::regclass), 0)"
+            statement += f" WHERE {highest} > {last}"
+        statements.append(statement)
     for statement in statements:
         connection.execute(text(statement))
     return statements
@@ -371,6 +373,8 @@ IN_LIST = 500
 DRY_RUN, REHEARSAL, COPY = "dry run", "rehearsal", "copy"
 KEPT_CONFIRMED = "confirmed on the target"
 KEPT_NO_VALUE = "the source has no value"
+KEPT_LIVE = "the live site's own"
+KEPT_DECISION = "the admin's website decision"
 
 
 class StatesRefused(ValueError):
@@ -392,9 +396,17 @@ class DocumentConflict(RuntimeError):
     by neither database."""
 
 
-class TargetOnlySheets(RuntimeError):
-    """The target holds sheet versions a chosen hospital's source lacks: built there, so
+class TargetOnlyRows(RuntimeError):
+    """The target holds rows of a chosen hospital that the source lacks: work done there, so
     replacing them has to be asked for."""
+
+
+class TargetOnlySheets(TargetOnlyRows):
+    """Sheet versions only the target holds (built there), and maybe review items too."""
+
+
+class TargetOnlyItems(TargetOnlyRows):
+    """Review items only the target holds: filed there by the admin console or a rebuild."""
 
 
 class TargetChanged(RuntimeError):
@@ -434,13 +446,14 @@ class WebsiteChange:
 
 @dataclass(frozen=True)
 class TargetOnlyItem:
-    """A review item only the target has, deleted by the copy or, the live site's own, kept."""
+    """A review item only the target has: deleted by the copy, or kept, `kept` saying why (the
+    live site's own, or the admin's website decision)."""
 
     ccn: str
     kind: str
     status: str
     created_at: str  # ISO 8601, UTC
-    kept: bool = False
+    kept: str = ""
 
 
 @dataclass(frozen=True)
@@ -470,6 +483,10 @@ class StateCopyReport:
     target_only_items: tuple[TargetOnlyItem, ...] = ()
     target_only_sheets: tuple[TargetOnlySheet, ...] = ()
     allow_target_only_sheets: bool = False
+    allow_target_only_items: bool = False
+    # Left alone, website and rows: the target's admin rejected the source's website there, or
+    # confirmed another (websites_kept says which).
+    hospitals_skipped: tuple[str, ...] = ()
     source_live_items: int = 0  # the source's own live-site review items, never copied
     newly_public: tuple[str, ...] = ()  # newest version published here, not on the target
     no_longer_public: tuple[str, ...] = ()  # newest version published on the target, not here
@@ -478,9 +495,22 @@ class StateCopyReport:
     mode: str = COPY
 
     @property
-    def refuses(self) -> bool:
+    def refused_sheets(self) -> bool:
         """Whether a real run stops at the sheets only the target holds."""
         return bool(self.target_only_sheets) and not self.allow_target_only_sheets
+
+    @property
+    def deleted_items(self) -> tuple[TargetOnlyItem, ...]:
+        return tuple(entry for entry in self.target_only_items if not entry.kept)
+
+    @property
+    def refused_items(self) -> bool:
+        """Whether a real run stops at the review items only the target holds and would delete."""
+        return bool(self.deleted_items) and not self.allow_target_only_items
+
+    @property
+    def refuses(self) -> bool:
+        return self.refused_sheets or self.refused_items
 
     def _per_state(self, table: str, count: str) -> dict[str, int]:
         counts = dict.fromkeys(self.states, 0)
@@ -639,6 +669,7 @@ def _diff_rows(
     target: list[dict[str, Any]],
     kept: list[dict[str, Any]] | None = None,
     keep_order: bool = False,
+    keep_if: Callable[[Mapping[str, Any]], bool] | None = None,
 ) -> _TableDiff:
     """Match the target's rows to the source's by content, repeats counted (both lists in
     primary-key order). With `keep_order`, a hospital's rows the target has alike stay only while
@@ -656,6 +687,10 @@ def _diff_rows(
         alike = waiting.get(content(row))
         pairs.append((row, alike.pop(0) if alike else None))
     deletes = sorted((row for rows in waiting.values() for row in rows), key=key)
+    kept = list(kept or [])
+    if keep_if is not None:  # target-only rows that stay all the same
+        kept += [row for row in deletes if keep_if(row)]
+        deletes = [row for row in deletes if not keep_if(row)]
     identical: Counter[str] = Counter()
     rewritten: Counter[str] = Counter()
     inserts, rewrites = [], []
@@ -675,30 +710,50 @@ def _diff_rows(
             rewrites.append(twin)
     added = Counter(row["ccn"] for row in inserts)
     gone = Counter(row["ccn"] for row in deletes)
-    held = Counter(row["ccn"] for row in kept or [])
+    held = Counter(row["ccn"] for row in kept)
     per_ccn = {
         ccn: RowDiff(
             identical[ccn], added[ccn] - rewritten[ccn], gone[ccn], held[ccn], rewritten[ccn]
         )
         for ccn in sorted(set(identical) | set(added) | set(gone) | set(held))
     }
-    return _TableDiff(per_ccn, inserts, deletes, kept or [], rewrites)
+    return _TableDiff(per_ccn, inserts, deletes, kept, rewrites)
 
 
-def _website(source: Mapping[str, Any], target: Mapping[str, Any]) -> WebsiteChange | None:
-    """The website change the source would make on the target, `reason` set when it is kept:
-    a domain an admin confirmed there (confidence 1.0) is never changed or lowered, and a value
-    the target has is never blanked. None when both sides agree."""
+def _website(
+    source: Mapping[str, Any], target: Mapping[str, Any], rejected: Collection[str] = ()
+) -> tuple[WebsiteChange | None, bool]:
+    """The website change the source would make on the target, `reason` set when the target's is
+    kept, and whether the hospital is skipped altogether. Kept: a domain an admin confirmed there
+    (confidence 1.0) is never changed or lowered; a domain an admin rejected there (`rejected`,
+    from its `domain` items, as `discover.rejected_domains` reads them) is never written back; a
+    value the target has is never blanked. Skipped, rows and all: the source's domain was
+    rejected there, or another domain confirmed there, so its sheets and links were scouted from
+    a site the admin ruled against. (None, False) when both sides agree."""
     old = tuple(target[name] for name in HOSPITAL_ATLAS_FIELDS)
     new = tuple(source[name] for name in HOSPITAL_ATLAS_FIELDS)
+    domain = source["website_domain"]
+    if domain and domain in rejected:
+        return WebsiteChange(source["ccn"], *old, *new, f"the admin rejected {domain}"), True
     if old == new:
-        return None
+        return None, False
     change = WebsiteChange(source["ccn"], *old, *new)
     if target["domain_confidence"] == CONFIRMED_CONFIDENCE:
-        return replace(change, reason=KEPT_CONFIRMED)
+        return replace(change, reason=KEPT_CONFIRMED), domain != target["website_domain"]
     if any(value is None and had is not None for had, value in zip(old, new, strict=True)):
-        return replace(change, reason=KEPT_NO_VALUE)
-    return change
+        return replace(change, reason=KEPT_NO_VALUE), False
+    return change, False
+
+
+def _website_decision(row: Mapping[str, Any]) -> bool:
+    """A review item recording the admin's ruling on the website (`confirm_domain`'s
+    `website_confirmed`, `clear_wrong_domain`'s `domain` item naming what it cleared): the
+    website a copy keeps rests on it, and discovery reads the rejections, so it is never
+    deleted."""
+    detail = row["detail"] if isinstance(row["detail"], Mapping) else {}
+    return row["kind"] == "website_confirmed" or (
+        row["kind"] == "domain" and bool(detail.get("cleared"))
+    )
 
 
 def _public(sheets: list[dict[str, Any]]) -> set[str]:
@@ -746,7 +801,11 @@ class _StatePlan:
 
 
 def _plan_states(
-    read: Connection, write: Connection, states: tuple[str, ...], allow_target_only_sheets: bool
+    read: Connection,
+    write: Connection,
+    states: tuple[str, ...],
+    allow_target_only_sheets: bool,
+    allow_target_only_items: bool,
 ) -> _StatePlan:
     """Read both databases and decide every write, refusing before any is made."""
     extra = _schema(write)
@@ -771,11 +830,22 @@ def _plan_states(
             f"{', '.join(elsewhere[:20])}"
         )
     inserts = [row for row in source_hospitals if row["ccn"] not in current]
-    websites = [
-        found
-        for row in source_hospitals
-        if row["ccn"] in current and (found := _website(row, current[row["ccn"]])) is not None
-    ]
+    read_source = {name: _source_rows(read, tables[name], ccns) for name in STATE_REPLACED}
+    read_target = {name: _rows_for(write, tables[name], ccns) for name in STATE_REPLACED}
+    rejected: dict[str, set[str]] = {}
+    for row in read_target["review_items"]:
+        detail = row["detail"] if isinstance(row["detail"], Mapping) else {}
+        if row["kind"] == "domain" and detail.get("cleared"):
+            rejected.setdefault(row["ccn"], set()).add(detail["cleared"])
+    websites, skipped = [], set()
+    for row in source_hospitals:
+        if row["ccn"] not in current:
+            continue
+        found, skip = _website(row, current[row["ccn"]], rejected.get(row["ccn"], set()))
+        if found is not None:
+            websites.append(found)
+        if skip:
+            skipped.add(row["ccn"])
     changes = tuple(change for change in websites if not change.reason)
     by_ccn = {row["ccn"]: row for row in source_hospitals}
     updates = [
@@ -783,30 +853,34 @@ def _plan_states(
         | {name: by_ccn[change.ccn][name] for name in HOSPITAL_ATLAS_FIELDS}
         for change in changes
     ]
+    for rows in (*read_source.values(), *read_target.values()):
+        rows[:] = [row for row in rows if row["ccn"] not in skipped]
 
     diffs: dict[str, _TableDiff] = {}
-    read_source: dict[str, list[dict[str, Any]]] = {}
-    read_target: dict[str, list[dict[str, Any]]] = {}
     source_live = 0
     for name in STATE_REPLACED:
-        source = read_source[name] = _source_rows(read, tables[name], ccns)
-        target = read_target[name] = _rows_for(write, tables[name], ccns)
+        source, target = read_source[name], read_target[name]
         kept: list[dict[str, Any]] = []
         if name == "review_items":
             source_live = sum(row["kind"] in LIVE_REVIEW_KINDS for row in source)
             source = [row for row in source if row["kind"] not in LIVE_REVIEW_KINDS]
             kept = [row for row in target if row["kind"] in LIVE_REVIEW_KINDS]
             target = [row for row in target if row["kind"] not in LIVE_REVIEW_KINDS]
-        diffs[name] = _diff_rows(tables[name], source, target, kept, name == "review_items")
+            diffs[name] = _diff_rows(tables[name], source, target, kept, True, _website_decision)
+        else:
+            diffs[name] = _diff_rows(tables[name], source, target)
     target_only_sheets = tuple(
         TargetOnlySheet(row["ccn"], row["version"], row["status"], _stamp(row["created_at"]))
         for row in sorted(diffs["sheets"].deletes, key=lambda row: (row["ccn"], row["version"]))
     )
-    items = [(row, False) for row in diffs["review_items"].deletes]
-    items += [(row, True) for row in diffs["review_items"].kept]
+    items = [(row, "") for row in diffs["review_items"].deletes]
+    items += [
+        (row, KEPT_LIVE if row["kind"] in LIVE_REVIEW_KINDS else KEPT_DECISION)
+        for row in diffs["review_items"].kept
+    ]
     target_only_items = tuple(
-        TargetOnlyItem(row["ccn"], row["kind"], row["status"], _stamp(row["created_at"]), live)
-        for row, live in sorted(items, key=lambda pair: (pair[0]["ccn"], pair[0]["id"]))
+        TargetOnlyItem(row["ccn"], row["kind"], row["status"], _stamp(row["created_at"]), why)
+        for row, why in sorted(items, key=lambda pair: (pair[0]["ccn"], pair[0]["id"]))
     )
     # Copied, a chosen hospital's sheets are the source's: target-only ones go or stop the copy.
     public_now = _public(read_target["sheets"])
@@ -839,6 +913,8 @@ def _plan_states(
         target_only_items=target_only_items,
         target_only_sheets=target_only_sheets,
         allow_target_only_sheets=allow_target_only_sheets,
+        allow_target_only_items=allow_target_only_items,
+        hospitals_skipped=tuple(sorted(skipped)),
         source_live_items=source_live,
         newly_public=tuple(sorted(ccn for ccn in public_after - public_now if ccn in state_of)),
         no_longer_public=tuple(sorted(ccn for ccn in public_now - public_after if ccn in state_of)),
@@ -934,6 +1010,26 @@ def _apply_states(read: Connection, write: Connection, plan: _StatePlan, batch_s
     _guard_states(write, written, plan.states)
 
 
+def _refusal(report: StateCopyReport) -> TargetOnlyRows:
+    """The error a real run or a rehearsal stops with, naming every row only the target holds
+    that the copy would replace without being asked."""
+    parts = []
+    if report.refused_sheets:
+        sheets = ", ".join(f"{sheet.ccn} v{sheet.version}" for sheet in report.target_only_sheets)
+        parts.append(
+            f"{len(report.target_only_sheets)} sheet version(s) the source lacks: {sheets} "
+            "(allow_target_only_sheets, --allow-target-only-sheets, replaces them)"
+        )
+    if report.refused_items:
+        items = ", ".join(f"{entry.ccn} {entry.kind}" for entry in report.deleted_items)
+        parts.append(
+            f"{len(report.deleted_items)} review item(s) the source lacks: {items} "
+            "(allow_target_only_items, --allow-target-only-items, deletes them)"
+        )
+    kind = TargetOnlySheets if report.refused_sheets else TargetOnlyItems
+    return kind(f"the target holds {'; and '.join(parts)}")
+
+
 def copy_states(
     source: Engine,
     target: Engine,
@@ -942,6 +1038,7 @@ def copy_states(
     dry_run: bool = False,
     rehearse: bool = False,
     allow_target_only_sheets: bool = False,
+    allow_target_only_items: bool = False,
     batch_size: int = BATCH_SIZE,
 ) -> StateCopyReport:
     """Make the target's atlas rows for every source hospital in `states` equal the source's,
@@ -957,7 +1054,10 @@ def copy_states(
 
     Refuses no states, unknown codes and the nine scouted states (`resolve_states`), a source
     that is not SQLite, a target that lacks a table or column (`_schema`: the schema is never
-    changed), and sheet versions only the target holds unless `allow_target_only_sheets`. The
+    changed), sheet versions only the target holds unless `allow_target_only_sheets`, and review
+    items only the target holds unless `allow_target_only_items` (the live site's own and the
+    admin's website decisions are kept either way). A hospital whose website the target's admin
+    rejected or confirmed as another is left alone, website and rows. The
     source is read from one snapshot (and a PostgreSQL target at REPEATABLE READ), the plan
     made before any write, and the writes are one transaction on the target, checked by
     `_guard_states` before it commits: all or nothing.
@@ -981,17 +1081,10 @@ def copy_states(
             # One snapshot of the target too: a row another session changes after the plan read
             # it makes the copy fail and roll back rather than write over that change.
             write.execution_options(isolation_level="REPEATABLE READ")
-        plan = _plan_states(read, write, chosen, allow_target_only_sheets)
+        plan = _plan_states(read, write, chosen, allow_target_only_sheets, allow_target_only_items)
         report = replace(plan.report, mode=mode)
         if report.refuses and not dry_run:
-            sheets = ", ".join(
-                f"{sheet.ccn} v{sheet.version}" for sheet in report.target_only_sheets
-            )
-            raise TargetOnlySheets(
-                f"the target holds {len(report.target_only_sheets)} sheet version(s) the source "
-                f"lacks: {sheets}; allow_target_only_sheets (--allow-target-only-sheets) "
-                "replaces them"
-            )
+            raise _refusal(report)
         if dry_run:
             write.rollback()
             return report

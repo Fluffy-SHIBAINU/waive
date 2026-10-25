@@ -511,11 +511,12 @@ def test_a_live_databases_sequences_only_ever_move_forward():
     assert ran == connection.statements
     assert ran == [
         f"SELECT setval(pg_get_serial_sequence('{name}', 'id'), "
-        f"GREATEST(COALESCE((SELECT MAX(id) FROM {name}), 0) + 1, "
-        f"COALESCE(pg_sequence_last_value(pg_get_serial_sequence('{name}', 'id')::regclass), 0) "
-        "+ 1), false)"
+        f"COALESCE((SELECT MAX(id) FROM {name}), 0) + 1, false) "
+        f"WHERE COALESCE((SELECT MAX(id) FROM {name}), 0) > "
+        f"COALESCE(pg_sequence_last_value(pg_get_serial_sequence('{name}', 'id')::regclass), 0)"
         for name in ("sheets", "review_items")
-    ]  # behind the table it catches up; ahead of it (ids another session holds) it stays
+    ]  # set only while behind the table: a sequence level with it or ahead is never touched,
+    # so a value a live session just took from it cannot be handed out again
 
 
 def test_sqlite_has_no_sequence_to_move():

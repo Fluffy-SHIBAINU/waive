@@ -73,7 +73,7 @@ from waive.dbcopy import (
     StatesRefused,
     TargetChanged,
     TargetNotEmpty,
-    TargetOnlySheets,
+    TargetOnlyRows,
     copy_database,
     copy_states,
     mask_url,
@@ -964,6 +964,13 @@ def db_copy_states(
         help="Replace sheet versions only the target holds (built there) with the local ones; "
         "without it such a copy is refused",
     ),
+    allow_target_only_items: bool = typer.Option(
+        False,
+        "--allow-target-only-items",
+        help="Delete review items only the target holds (filed there by its admin console or a "
+        "rebuild); without it such a copy is refused. The live site's own items and the "
+        "admin's website decisions are kept either way.",
+    ),
     yes: bool = typer.Option(
         False, "--yes", help="Write for real: needed unless --dry-run or --rehearse"
     ),
@@ -1011,11 +1018,12 @@ def db_copy_states(
             dry_run=dry_run,
             rehearse=rehearse,
             allow_target_only_sheets=allow_target_only_sheets,
+            allow_target_only_items=allow_target_only_items,
         )
     except (
         StateGuardError,
         DocumentConflict,
-        TargetOnlySheets,
+        TargetOnlyRows,
         TargetChanged,
         SchemaMismatch,
     ) as error:
@@ -1072,21 +1080,30 @@ def _print_state_copy(report: StateCopyReport) -> None:
         if name == "review_items":
             held = sum(diff.kept for diff in report.diff.get(name, {}).values())
             line += (
-                f", {held} kept (the live site's own); {report.source_live_items} of the "
-                "source's live-site item(s) not copied"
+                f", {held} kept (the live site's own or the admin's website decisions); "
+                f"{report.source_live_items} of the source's live-site item(s) not copied"
             )
         typer.echo(line)
 
     typer.echo(f"Target-only review items ({len(report.target_only_items)}):")
     for entry in report.target_only_items:
-        fate = "kept, the live site's own" if entry.kept else "deleted"
+        fate = f"kept, {entry.kept}" if entry.kept else "deleted"
         typer.echo(f"  {entry.ccn} {entry.kind} {entry.status} {entry.created_at}: {fate}")
+    if report.refused_items:
+        typer.echo("  A real run refuses these; --allow-target-only-items deletes them.")
     sheets = report.target_only_sheets
     typer.echo(f"Target-only sheets ({len(sheets)})" + (":" if sheets else ""))
     for sheet in sheets:
         typer.echo(f"  {sheet.ccn} v{sheet.version} {sheet.status} {sheet.created_at}")
-    if report.refuses:
+    if report.refused_sheets:
         typer.echo("  A real run refuses these; --allow-target-only-sheets replaces them.")
+    if report.hospitals_skipped:
+        reasons = {site.ccn: site.reason for site in report.websites_kept}
+        named = ", ".join(f"{ccn} ({reasons[ccn]})" for ccn in report.hospitals_skipped)
+        typer.echo(
+            f"Skipped hospitals ({len(report.hospitals_skipped)}): {named}; none of their rows "
+            "are written"
+        )
     for label, ccns in (
         ("Newly public sheets", report.newly_public),
         ("No longer public", report.no_longer_public),
@@ -1147,11 +1164,19 @@ def _print_state_copy(report: StateCopyReport) -> None:
         f"({kept} kept), {added} hospital(s) inserted, {len(report.newly_public)} sheet(s) "
         "newly public."
     )
-    if report.refuses:
-        summary += (
-            f" A real run refuses: {len(sheets)} sheet version(s) only the target holds; "
-            "--allow-target-only-sheets replaces them."
+    refusals = []
+    if report.refused_sheets:
+        refusals.append(
+            f"{len(sheets)} sheet version(s) only the target holds "
+            "(--allow-target-only-sheets replaces them)"
         )
+    if report.refused_items:
+        refusals.append(
+            f"{len(report.deleted_items)} review item(s) only the target holds "
+            "(--allow-target-only-items deletes them)"
+        )
+    if refusals:
+        summary += f" A real run refuses: {'; '.join(refusals)}."
     typer.echo(summary)
 
 
