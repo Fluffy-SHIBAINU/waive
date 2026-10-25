@@ -491,7 +491,7 @@ BALANCE_COLUMNS_REASON = (
 # "over $500", "$5,000 and above".
 _DOLLAR_AMOUNT = r"\$ ?\d[\d,]*(?:\.\d\d)?"
 _DOLLAR_HEAD = (
-    rf"(?:(?:over|above|under|below|up to|less than|more than|greater than|[<>≤≥]=?) ?)?{_DOLLAR_AMOUNT}"
+    rf"(?:(?:over|above|under|below|up to|less than|more than|greater than|[<>\u2264\u2265]=?) ?)?{_DOLLAR_AMOUNT}"
     rf"(?: ?(?:-|to|through|thru) ?\$? ?\d[\d,]*(?:\.\d\d)?| ?\+| (?:and|or) "
     r"(?:over|above|more|up|greater|higher))?"
 )
@@ -500,9 +500,9 @@ _DOLLAR_HEADS = re.compile(_DOLLAR_HEAD)
 # searched in (the text right before a row label).
 _DOLLAR_HEADER = re.compile(rf"(?:{_DOLLAR_HEAD})(?: (?:{_DOLLAR_HEAD}))+(?= ?$)")
 _HEAD_NUMBER = re.compile(r"\d[\d,]*(?:\.\d\d)?")
-_HEAD_OPEN_LOW = re.compile(r"^(?:under|below|up to|less than|<=?|≤)")
+_HEAD_OPEN_LOW = re.compile(r"^(?:under|below|up to|less than|<=?|\u2264)")
 _HEAD_OPEN_HIGH = re.compile(
-    r"^(?:over|above|more than|greater than|>=?|≥)|\+$| (?:and|or) (?:over|above|more|up|greater|higher)$"
+    r"^(?:over|above|more than|greater than|>=?|\u2265)|\+$| (?:and|or) (?:over|above|more|up|greater|higher)$"
 )
 _HEAD_RANGE = re.compile(r" ?(?:-|to|through|thru) ?\$? ?\d")
 # A scale of bill sizes starts at or below $1,000, and its first range ends at or below $10,000:
@@ -519,7 +519,7 @@ _ROW_LABEL_FORMS = (
         r"(?<![\d.$,])\d{1,3} ?% (?:or|and) (?:less|below|under|lower|greater|more|above|over|higher)\b"
     ),
     re.compile(
-        r"(?:[<>≤≥]=?|\bup to|\bover|\babove|\bbelow|\bunder|\bless than|\bgreater than) ?\d{1,3} ?%"
+        r"(?:[<>\u2264\u2265]=?|\bup to|\bover|\babove|\bbelow|\bunder|\bless than|\bgreater than) ?\d{1,3} ?%"
     ),
 )
 # What may follow a band label before its cells: "101 - 150% of FPL 60% 65% ...".
@@ -860,7 +860,7 @@ ASSET_INCOME_BAND_REASON = (
     "the policy leaves assets out for some incomes; a yes-or-no asset test misstates it"
 )
 # The sentences of a normalised quote or document: after . ; ? or !, at a bullet, at a spaced *.
-_ASSET_SENTENCES = re.compile(r"(?<=[.;?!])\s+|[•▪]|\s\*\s")
+_ASSET_SENTENCES = re.compile(r"(?<=[.;?!])\s+|[\u2022\u25aa]|\s\*\s")
 # The federal clinic programs whose sliding fee bars an asset test: the National Health Service
 # Corps ("National Health Services Corps (NHSC)" in Southern Illinois Healthcare's form) and
 # Michigan's State Loan Repayment Program, which copies it.
@@ -978,7 +978,7 @@ _BAND_TAIL_OK = re.compile(
 # Before the exemption, from the last list mark or the sentence start: no scope. Only "o", "4",
 # "4.", "a." and bullets are list marks; a dash or a bracket labels a row ("Professional fees -
 # assets ...", "Medicaid pending accounts - ").
-_BAND_LIST_MARK = re.compile(r"(?<!\S)(?:o|\d+\.?|[a-z]\.)(?=\s)|[•▪]")
+_BAND_LIST_MARK = re.compile(r"(?<!\S)(?:o|\d+\.?|[a-z]\.)(?=\s)|[\u2022\u25aa]")
 _BAND_LEAD_OK = re.compile(
     r"^[\s(_*]*(?:(?:also|however|additionally|note|further(?:more)?),?:?\s*|[a-z]+ will\s+)?"
     r"[\s(_*]*$"
@@ -1000,7 +1000,7 @@ _CLINIC_SCOPE = re.compile(
 )
 # A scope heading in the sentence before the band ("Exhibit C: Providence Centralia Hospital.",
 # "The following applies to the Community Health Center only: 1."), or a sentence before the band
-# that ends in ":", a heading a bullet split off ("Medicaid Pending Accounts: • Assets ...").
+# that ends in ":", a heading a bullet split off ("Medicaid Pending Accounts: \u2022 Assets ...").
 _SCOPE_HEADING = re.compile(
     r"\b(?:exhibit|addendum|appendix|attachment)\b|\bappl(?:y|ies) (?:only )?to\b"
 )
@@ -2404,7 +2404,7 @@ _HUNDRED_PERCENT_ASSISTANCE = re.compile(
 # "... 200% of the Federal Poverty Guidelines. (Qualifying applicants will receive 100% assistance
 # with their hospital obligation.) Discount means ... between 201% and 400% ..." is three
 # sentences, and the "100% assistance" one names no poverty level (340028, 340071, 340188, 341315).
-_SENTENCES_PAST_BRACKETS = re.compile(r"(?<=[.;])\)?\s+|\n{2,}|•|▪")
+_SENTENCES_PAST_BRACKETS = re.compile(r"(?<=[.;])\)?\s+|\n{2,}|\u2022|\u25aa")
 
 
 def policy_free_care_limits(document_text: str) -> set[Decimal]:

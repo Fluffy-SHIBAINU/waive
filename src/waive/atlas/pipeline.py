@@ -1922,8 +1922,10 @@ def withdraw_rejected(
         result.notes.extend(f"{path}: {reason}" for path, reason in report.rejected)
         result.notes.extend(conflict_notes)
         # A ceiling read from the free-care band (Russell Regional, 171350), a band from another
-        # state's facilities (Trinity Bettendorf, 160104) or a free band dropped beside a table
-        # leaves a worse sheet once dropped.
+        # state's facilities (Trinity Bettendorf, 160104), a web page's free-care limit the policy
+        # contradicts (Owensboro Health Muhlenberg, 180004), a table with a column for each size of
+        # bill (Columbus Community Hospital, 521338) or a free band dropped beside a table leaves a
+        # worse sheet once dropped.
         holds = _holding_reasons(report.rejected, report.accepted)
         _file_patient_share_table(session, row.ccn, grounded, holds)
         if inconsistent:
@@ -1986,9 +1988,10 @@ def _recorded_holds(
     was) recorded and a stored sheet cannot show: the critical fields the two models disputed and
     no tie-break settled, and each dropped field whose reason holds the sheet (path, reason): a
     discount table that stated the patient's share, a ceiling read from the free-care band, a band
-    from another state's facilities, a free band dropped beside the discount table the stored
-    sheet still keeps (`kept`, the paths its re-check kept). A published version means its build
-    had none left, so older review items do not count."""
+    from another state's facilities, a web page's free-care limit the hospital's policy
+    contradicts, a discount table with a column for each size of bill, a free band dropped beside
+    the discount table the stored sheet still keeps (`kept`, the paths its re-check kept). A
+    published version means its build had none left, so older review items do not count."""
     published = SheetStatus.PUBLISHED.value
     last = next((row for row in repo.sheet_versions(session, ccn) if row.status == published), None)
     disputed: set[str] = set()

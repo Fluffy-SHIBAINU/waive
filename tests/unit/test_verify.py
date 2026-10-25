@@ -983,12 +983,12 @@ _AGB_CAP_KEPT = [
     "who have health insurance.",
     "Financial assistance is available for patient cost-sharing balances. Discounted charges will "
     "not exceed the amount the hospital generally bills patients having insurance coverage.",
-    "OH offers financial assistance to those who have out‐of‐ pocket responsibilities "
+    "OH offers financial assistance to those who have out\u2010of\u2010 pocket responsibilities "
     "they cannot afford; you will not be personally responsible for paying more than the amount "
     "we generally bill patients having insurance coverage.",
     "If you have a health plan, any balance you owe after it pays is eligible, and your charges "
     "will not exceed the amount we generally bill patients with insurance.",
-    "• uninsured patients • patients whose insurer has denied the claim • care is "
+    "\u2022 uninsured patients \u2022 patients whose insurer has denied the claim \u2022 care is "
     "discounted to the amount we generally bill insured patients",
     # The benchmark is what the help is applied to, not a comparison.
     "Financial assistance may be applied to the amounts we generally bill patients with insurance "
@@ -1027,13 +1027,13 @@ _AGB_CAP_KEPT = [
     "with a health plan.",
     # The Cleveland Clinic application block cited whole: its bullets are clause boundaries.
     "If you are eligible for financial assistance under our policy, you will receive free or "
-    "discounted assistance according to the following income criteria: • If your annual "
-    "family income is up to 250% of the FPG, you will receive free care, • If your annual "
+    "discounted assistance according to the following income criteria: \u2022 If your annual "
+    "family income is up to 250% of the FPG, you will receive free care, \u2022 If your annual "
     "family income is between 251% and 400% of the FPG, you will receive care discounted to "
     "the amount we generally bill insured patients for such services.",
     # The second review: other list glyphs, a newline list, a colon or dash joint, ", so", and
     # spellings of out-of-pocket and co-pay that _INSURED_WORDS misses.
-    "● Uninsured patients ● Patients whose insurer has denied the claim ● Care is discounted to "
+    "\u25cf Uninsured patients \u25cf Patients whose insurer has denied the claim \u25cf Care is discounted to "
     "the amount we generally bill insured patients",
     "Who may apply:\nUninsured patients\nPatients with a balance after their health plan pays\n"
     "Approved patients receive care discounted to the amount we generally bill insured patients",
@@ -1046,7 +1046,7 @@ _AGB_CAP_KEPT = [
     "Financial assistance covers the balance left after a health plan pays, so eligible patients "
     "are never responsible for paying more than the amount we generally bill patients with "
     "insurance.",
-    "OH helps those who have out‐of‐ pocket responsibilities they cannot afford, who will not "
+    "OH helps those who have out\u2010of\u2010 pocket responsibilities they cannot afford, who will not "
     "be personally responsible for paying more than the amount we generally bill patients having "
     "insurance coverage.",
     # Not read: an OCR split, "usually bill", the acronym.
@@ -1127,7 +1127,7 @@ _AGB_CAP_KEPT = [
     # plan", "including those with coverage".
     "Patients may apply regardless of their coverage and will not be responsible for paying more "
     "than the amount we generally bill insured patients.",
-    "Regardless of the patient’s coverage status, charges are limited to the amount we generally "
+    "Regardless of the patient\u2019s coverage status, charges are limited to the amount we generally "
     "bill insured patients.",
     "Every FAP-eligible patient, whether or not they are covered by a health plan, will receive "
     "care discounted to the amount the hospital generally bills patients with insurance.",
@@ -1485,26 +1485,26 @@ SIH_QUOTE = (
 
 # fap-c6623441d6342973, Providence Washington policy (PSJH RCM 002 WA).
 PROVIDENCE_WA = (
-    "Individual Financial Situation: A patient’s income, certain assets, and expenses will be used "
-    "in assessing the patient’s individual financial situation. Additionally, Providence will "
+    "Individual Financial Situation: A patient\u2019s income, certain assets, and expenses will be used "
+    "in assessing the patient\u2019s individual financial situation. Additionally, Providence will "
     "consider and collect information related to assets as required by the Centers for Medicare "
     "and Medicaid Services (CMS) for Medicare cost reporting, which applies to Medicare patients "
     "who do not also have Medicaid insurance. ... Any asset information obtained by the hospital in "
     "evaluating a patient for charity care will not be used for collection activities. Also, assets "
     "will not be considered for households under 300% of the \nfederal poverty level, except for "
     "Medicare patients who do not also have Medicaid insurance, as required by CMS \nfor Medicare "
-    "cost reporting. \nIncome Qualifications: The patient’s income, based on FPL, may be used to "
+    "cost reporting. \nIncome Qualifications: The patient\u2019s income, based on FPL, may be used to "
     "determine eligibility for financial assistance."
 )
 PROVIDENCE_QUOTE = (
-    "Individual Financial Situation: A patient’s income, certain assets, and expenses will be used "
-    "in assessing the patient’s individual financial situation."
+    "Individual Financial Situation: A patient\u2019s income, certain assets, and expenses will be used "
+    "in assessing the patient\u2019s individual financial situation."
 )
 # fap-e677840d69c767e5, Providence Montana policy: the same paragraph without the 300% band.
 PROVIDENCE_MT = (
-    "Individual Financial Situation: A patient’s income, certain assets, and expenses will be used "
-    "in assessing the patient’s individual financial situation. ... Only one current account "
-    "statement will be required to verify monetary assets. Income Qualifications: The patient’s "
+    "Individual Financial Situation: A patient\u2019s income, certain assets, and expenses will be used "
+    "in assessing the patient\u2019s individual financial situation. ... Only one current account "
+    "statement will be required to verify monetary assets. Income Qualifications: The patient\u2019s "
     "income, based on FPL, may be used to determine eligibility for financial assistance."
 )
 # fap-2c006d5c8b5c4aeb, Gundersen Boscobel (521344): the quote carries the exemption itself.
@@ -1540,7 +1540,7 @@ CATHOLIC_LI = (
     "account\n* College savings accounts\n* All personal property, including but not limited to, "
     "household goods, wedding/engagement rings and medical equipment\n* Available business equity "
     "below $50,000\n* Automobiles used regularly by a patient or immediate family members\n* Other "
-    "assets at Catholic Health’s discretion that is believed to be in the patient’s best interest "
+    "assets at Catholic Health\u2019s discretion that is believed to be in the patient\u2019s best interest "
     "to exempt\n\nFor those individuals where income is greater than 150% of the FPL, liquid assets "
     "will not be considered when determining eligibility for financial assistance.\n\nc. Deposits"
 )
@@ -1777,7 +1777,7 @@ def test_assets_left_out_for_an_income_band_skips_a_clinic_band(document):
         "guarantor, whose gross family income is at or below 250% of the current federal poverty "
         "level and assets are not available to pay.",
         # fap-e06f13c6f4405bd3 (431313): assets count at every income.
-        "Patient’s assets will be taken into account for eligibility even if his or her "
+        "Patient\u2019s assets will be taken into account for eligibility even if his or her "
         "income/family income is at or below 400% of the Federal Poverty Guidelines.",
         # fap-1a5960c80b07ceb1: presumptive criteria, the patient has no assets.
         "Your household income is at or below 150% of the FPG and you do not have assets.",
@@ -2024,15 +2024,15 @@ ASSET_REVIEW_KEPT = [
     ('K06', False, 'Asset testing is not required for any patient including those seen at NHSC sites.', 'Asset testing is not required for any patient including those seen at NHSC sites.', 'WI'),  # hospital-wide, NHSC sites named as included (no comma)
     ('K07', False, 'Assets are not considered for financial assistance at all of our locations and at NHSC sites.', 'Assets are not considered for financial assistance at all of our locations and at NHSC sites.', 'WI'),  # hospital-wide, all locations and NHSC sites
     ('K08', False, 'Assets are not considered for financial assistance at the main campus or for NHSC sites.', 'Assets are not considered for financial assistance at the main campus or for NHSC sites.', 'WI'),  # hospital-wide, main campus or NHSC sites
-    ('K16', True, ASSET_GENERAL, ASSET_GENERAL + ' Medicaid Pending Accounts: • Assets will not be considered for patients at or below 138% of the FPL.', 'WA'),  # Medicaid-pending exemption, heading then a bullet
-    ('K21', True, ASSET_GENERAL, ASSET_GENERAL + ' Physician Practice Sliding Fee Program: • Assets will not be considered for patients at or below 200% of the FPL.', 'WA'),  # program heading then a bullet: •
-    ('K22', True, ASSET_GENERAL, ASSET_GENERAL + ' Physician Practice Sliding Fee Program: ▪ Assets will not be considered for patients at or below 200% of the FPL.', 'WA'),  # program heading then a bullet: ▪
-    ('K34', True, ASSET_GENERAL, ASSET_GENERAL + ' Emergency Department Visits: • Assets will not be considered for patients at or below 200% of the FPL.', 'WA'),  # emergency department heading then a bullet
+    ('K16', True, ASSET_GENERAL, ASSET_GENERAL + ' Medicaid Pending Accounts: \u2022 Assets will not be considered for patients at or below 138% of the FPL.', 'WA'),  # Medicaid-pending exemption, heading then a bullet
+    ('K21', True, ASSET_GENERAL, ASSET_GENERAL + ' Physician Practice Sliding Fee Program: \u2022 Assets will not be considered for patients at or below 200% of the FPL.', 'WA'),  # program heading then a bullet: \u2022
+    ('K22', True, ASSET_GENERAL, ASSET_GENERAL + ' Physician Practice Sliding Fee Program: \u25aa Assets will not be considered for patients at or below 200% of the FPL.', 'WA'),  # program heading then a bullet: \u25aa
+    ('K34', True, ASSET_GENERAL, ASSET_GENERAL + ' Emergency Department Visits: \u2022 Assets will not be considered for patients at or below 200% of the FPL.', 'WA'),  # emergency department heading then a bullet
 ]
 # The controls: a clinic waiver over a bullet list, and a hospital-wide band as a bullet.
 ASSET_REVIEW_DROPPED = [
-    ('K10', False, 'Asset testing is not required for financial assistance at NHSC sites • Family Clinic North • Family Clinic South', 'Asset testing is not required for financial assistance at NHSC sites • Family Clinic North • Family Clinic South', 'WI', WAIVER),  # true clinic waiver with bullets (control: should drop)
-    ('K26', True, ASSET_GENERAL, ASSET_GENERAL + ' • Assets will not be considered for households under 300% of the federal poverty level.', 'WA', BAND),  # hospital-wide band as a • bullet (control: should drop)
+    ('K10', False, 'Asset testing is not required for financial assistance at NHSC sites \u2022 Family Clinic North \u2022 Family Clinic South', 'Asset testing is not required for financial assistance at NHSC sites \u2022 Family Clinic North \u2022 Family Clinic South', 'WI', WAIVER),  # true clinic waiver with bullets (control: should drop)
+    ('K26', True, ASSET_GENERAL, ASSET_GENERAL + ' \u2022 Assets will not be considered for households under 300% of the federal poverty level.', 'WA', BAND),  # hospital-wide band as a \u2022 bullet (control: should drop)
 ]
 # fmt: on
 
@@ -2096,8 +2096,8 @@ SIH_STORED_QUOTE = (
 )
 # 500002 Providence St. Mary (held): two sentences of the same paragraph.
 PROVIDENCE_HELD_QUOTE = (
-    "Individual Financial Situation: A patient’s income, certain assets, and "
-    "expenses will be used in assessing the \npatient’s individual financial "
+    "Individual Financial Situation: A patient\u2019s income, certain assets, and "
+    "expenses will be used in assessing the \npatient\u2019s individual financial "
     "situation. Additionally, Providence will consider and collect information "
     "related to assets \nas required by the Centers for Medicare and Medicaid "
     "Services (CMS) for Medicare cost reporting, which applies to \nMedicare patients "
@@ -2106,9 +2106,9 @@ PROVIDENCE_HELD_QUOTE = (
 # fap-079f65bd92fff9d1, cited by Iredell (340039): IRMC's application, the band after the list
 # marks "4 o".
 IREDELL_IRMC_FORM = (
-    "▪ Payments from personal insurance policies that provide additional income or "
-    "payment \nto defray medical related incident costs. \n▪ Current Photo ID "
-    "(Driver’s license, State issued ID, Work Visa)\n\n4 \no Proof of Assets does not "
+    "\u25aa Payments from personal insurance policies that provide additional income or "
+    "payment \nto defray medical related incident costs. \n\u25aa Current Photo ID "
+    "(Driver\u2019s license, State issued ID, Work Visa)\n\n4 \no Proof of Assets does not "
     "apply to applicants at or below 200% of the current Federal Poverty \nLevel. \no "
     "Proof of Assets: **(Balance over $10,000/person or $15,000/couple not qualified "
     "for Financial \nAssistance."
@@ -2133,8 +2133,8 @@ CATHOLIC_HEALTH = (
     "College savings accounts \uf0b7 All personal property, including but not limited to, "
     "household goods, wedding/engagement rings and medical equipment \uf0b7 Available "
     "business equity below $50,000 \uf0b7 Automobiles used regularly by a patient or "
-    "immediate family members \uf0b7 Other assets at Catholic Health’s discretion that is "
-    "believed to be in the patient’s best interest to exempt For those individuals "
+    "immediate family members \uf0b7 Other assets at Catholic Health\u2019s discretion that is "
+    "believed to be in the patient\u2019s best interest to exempt For those individuals "
     "where income is greater than 150% of the FPL, liquid assets will not be "
     "considered when determining eligibility for financial assistance. c. Deposits"
 )
@@ -4003,16 +4003,6 @@ MADISON_VALLEY_POLICY = (
 
 # fap-72005f2f88880818: Henry Mayo Newhall's (050624) policy, around Appendix C's grid.
 HENRY_MAYO_POLICY = (
-    "Departmental Policy & Procedure \n"
-    "\n"
-    "Page 22 of 24 \n"
-    "\n"
-    "# Financial Assistance Program     \n"
-    "\n"
-    "> For current policy refer to Policy Management System\n"
-    "> Official copy at https://henrymayo.policytech.com\n"
-    "> (Department Owner: Patient Financial Services ) (Reference # 9154 )\n"
-    "\n"
     "APPENDIX C \n"
     "\n"
     "SLIDING SCALE FINANCIAL ASSISTANCE \n"
@@ -4235,7 +4225,7 @@ MADELIA_POLICY = (
 # Columbus Community Hospital (521338, WI), stored quote (v2, published), fap-28b5f633119f7434.
 PRAIRIE_RIDGE_TABLE = (
     "Income as Discount Discount Discount Discount \nPercent of Federal   Amount Over Amount Over "
-    "Amount Over \nPoverty Guidelines $ 1 – 1000 $ 1001 – 3500 $ 3501 – 10,000 $ 10,000+ \n"
+    "Amount Over \nPoverty Guidelines $ 1 \u2013 1000 $ 1001 \u2013 3500 $ 3501 \u2013 10,000 $ 10,000+ \n"
     "400% or greater 0% 0% 0% 0% \n351% - 400% 57% 57% 65% 100% \n301% - 350% 57% 60% 80% 100% \n"
     "251% - 300% 60% 70% 90% 100% \n201% - 250% 70% 85% 95% 100% \n200% or Less 100% 100% 100% 100%"
 )
@@ -4357,9 +4347,7 @@ def test_balance_tables_quote_of_the_rows_only_reads_the_header_from_the_documen
     # The rows follow "400% or greater 0% 0% 0% 0%", not the header, so the look-back finds none
     # (accepted miss: a quote of the rows alone that starts below the table's first row).
     assert not tiers_split_by_balance(rows, tiers, PRAIRIE_RIDGE_POLICY)
-    whole = (
-        "Poverty Guidelines $ 1 – 1000 $ 1001 – 3500 $ 3501 – 10,000 $ 10,000+ \n400% or greater"
-    )
+    whole = "Poverty Guidelines $ 1 \u2013 1000 $ 1001 \u2013 3500 $ 3501 \u2013 10,000 $ 10,000+ \n400% or greater"
     assert tiers_split_by_balance(whole + " 0% 0% 0% 0% \n" + rows, tiers, PRAIRIE_RIDGE_POLICY)
 
 
@@ -4378,8 +4366,8 @@ def test_balance_tables_reject_camerons_draft_first_column():
     from waive.atlas.verify import tiers_split_by_balance
 
     quote = (
-        "101 – 150% of FPL 60% 65% 70% 75% 80% 85% 90% 151 – 200% of FPL 50% 55% 60% 65% 70% 75% "
-        "80% 201 – 250% of FPL 40% 45% 50% 55% 60% 65% 70% 251 – 300% of FPL 30% 35% 40% 45% 50% "
+        "101 \u2013 150% of FPL 60% 65% 70% 75% 80% 85% 90% 151 \u2013 200% of FPL 50% 55% 60% 65% 70% 75% "
+        "80% 201 \u2013 250% of FPL 40% 45% 50% 55% 60% 65% 70% 251 \u2013 300% of FPL 30% 35% 40% 45% 50% "
         "55% 60%"
     )
     tiers = balance_tiers(
@@ -4396,15 +4384,15 @@ def test_balance_tables_not_yet_quoted_by_a_sheet():
     from waive.atlas.verify import tiers_split_by_balance
 
     cameron = (
-        "Available Discount \nIncome Level Account Balance \n    0 – 100% of FPL <$1,000 $1,001 - "
+        "Available Discount \nIncome Level Account Balance \n    0 \u2013 100% of FPL <$1,000 $1,001 - "
         "$2,500 $2,501 - $5,000 $5,001-$10,000 $10,001 - $25,000 $25,001 - $50,000  >$50,000 \n"
-        "101 – 150% of FPL 60% 65% 70% 75% 80% 85% 90% \n151 – 200% of FPL 50% 55% 60% 65% 70% 75% 80%"
+        "101 \u2013 150% of FPL 60% 65% 70% 75% 80% 85% 90% \n151 \u2013 200% of FPL 50% 55% 60% 65% 70% 75% 80%"
     )
     assert quote_found(cameron, CAMERON_POLICY)
     assert tiers_split_by_balance(cameron, balance_tiers(("100", "150", 60), ("150", "200", 50)))
     tomah = (
         "Income Level Under \n$1,000 \n$1,000 - $2,500 $2,500 - $5,000 $5,000 - \n$10,000 \nOver $10,000 \n"
-        "      \n0 – 100% of FPL 100% 100% 100% 100% 100% \n101% to 200% of FPL 40% 50% 60% 70% 80% \n"
+        "      \n0 \u2013 100% of FPL 100% 100% 100% 100% 100% \n101% to 200% of FPL 40% 50% 60% 70% 80% \n"
         "201% to 300% of FPL 42% 42% 42% 50% 60% \n301% to 400% of FPL 42% 42% 42% 42% 42%"
     )
     assert quote_found(tomah, TOMAH_POLICY)
@@ -4416,7 +4404,7 @@ def test_balance_tables_not_yet_quoted_by_a_sheet():
 # Tomah's 301-400% row is 42% whatever the bill: a tier for that band alone is right.
 TOMAH_AGREEING_ROW = (
     "Income Level Under $1,000 $1,000 - $2,500 $2,500 - $5,000 $5,000 - $10,000 Over $10,000 "
-    "0 – 100% of FPL 100% 100% 100% 100% 100% 301% to 400% of FPL 42% 42% 42% 42% 42%"
+    "0 \u2013 100% of FPL 100% 100% 100% 100% 100% 301% to 400% of FPL 42% 42% 42% 42% 42%"
 )
 
 
@@ -4478,9 +4466,9 @@ def test_balance_tables_keep_a_discount_and_patient_share_column():
 
     quote = (
         "Sliding Fee Discount Schedule\nHousehold Income (% of Federal Poverty Guidelines)\nFinancial "
-        "Assistance Patient Responsibility\nUp to 200% FPG 100% Discount 0%\n201%–250% FPG 80% "
-        "Discount 20%\n251%–300% FPG 60% Discount 40%\n301%–350% FPG 40% Discount 60%\n"
-        "351%–400% FPG 20% Discount 80%"
+        "Assistance Patient Responsibility\nUp to 200% FPG 100% Discount 0%\n201%\u2013250% FPG 80% "
+        "Discount 20%\n251%\u2013300% FPG 60% Discount 40%\n301%\u2013350% FPG 40% Discount 60%\n"
+        "351%\u2013400% FPG 20% Discount 80%"
     )
     tiers = balance_tiers(
         ("200", "250", 80), ("250", "300", 60), ("300", "350", 40), ("350", "400", 20)
@@ -4738,7 +4726,7 @@ def test_balance_tables_keep_horizontal_table_readings(quote, bands):
 # The first skeptic's true positives: one column of a bill-size table, still rejected.
 BALANCE_TRUE_POSITIVES = [
     pytest.param(
-        "Income as Percent of Federal Poverty Guidelines $ 1 – 1000 $ 1001 – 3500 $ 3501 – 10,000 $ 10,000+ "
+        "Income as Percent of Federal Poverty Guidelines $ 1 \u2013 1000 $ 1001 \u2013 3500 $ 3501 \u2013 10,000 $ 10,000+ "
         "351% - 400% 57% 57% 65% 100% 301% - 350% 57% 60% 80% 100%",
         [("300", "350", 80), ("350", "400", 65)], id="E16-third-column-stored",
     ),
