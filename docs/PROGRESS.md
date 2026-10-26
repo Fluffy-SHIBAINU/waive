@@ -299,6 +299,16 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
+- 2026-10-26 00:23Z — **Published: the Eve states are live** (user: "Yes: run copy-states --eve-states --yes on the VM, then recheck --withdraw there").
+  - **Copy:** `waive db copy-states --eve-states --yes` ran inside `waive:ada03b0` on the VM: 1,708 hospitals in 42 states, sheets +2,974, review items +5,255 (findings and owner rulings among them), links +3,709, 2,190 documents, 1,340 websites (all filling blanks), 38 hospitals inserted, nothing deleted.
+  - **Recheck:** `recheck --withdraw` re-verified the 52 nine-state sheets the 7.17/7.20 rules list: 35 republished without the rejected field, 17 held. The recheck now lists 0.
+  - **Live counts, before → after** (newest version per hospital, demo included):
+    - published 611 → **1,110** (nine states 611 → 593, Eve states 0 → 517);
+    - held 346 → 1,167 (nine 364, Eve 803); drafts 0 → 20;
+    - sheet rows 2,339 → 5,366; review items 4,028 → 9,336; documents 4,017 → 6,207; hospitals 2,704 → 2,742.
+  - **Site:** `/stats` shows 1,109 published in 51 states; the atlas and the Eve sheet pages answer 200.
+  - **Rollback:** `/home/ubuntu/waive-before-eve-copy-2026-10-25.dump` and `/opt/waive/.env.before-ada03b0` on the VM.
+  - **From now on:** the Mac stays the working copy for the 42 Eve states and the VM is their live copy. After changes on the Mac, run `copy-states` again: it refuses where the VM changed something itself.
 - 2026-10-25 23:31Z — **Publish step 2 done** (user: "Yes: ship waive:ada03b0 … dry run and a rehearsal …"; "Ship ada03b0 as is" when asked about the Phase 10 ledger).
   - **Safety first:** the live database (58 MB) was dumped to `/home/ubuntu/waive-before-eve-copy-2026-10-25.dump` on the VM, and `/opt/waive/.env` was saved as `.env.before-ada03b0`.
   - **Image:** the first copy was arm64 (this Mac builds arm64), but the VM is x86_64. It was caught before the restart and removed. The VM's Docker has no BuildKit, so the image was cross-built here with `docker buildx --platform linux/amd64` and loaded over SSH.
