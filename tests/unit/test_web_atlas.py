@@ -212,3 +212,67 @@ def test_atlas_list_shows_an_unfamiliar_reason_as_written_and_escaped():
     assert "KODIAK, AK — not scouted (timed out &lt;b&gt;twice&lt;/b&gt;)</div>" in page
     assert "<b>twice</b>" not in page
     assert "NOME, AK — not scouted</div>" in page
+
+
+NOT_CHECKED = (
+    "Not checked yet. We haven't verified a financial assistance policy for this hospital. "
+    "You can ask the hospital's billing office for its financial assistance policy and application."
+)
+
+
+def test_a_hospital_without_a_sheet_has_a_page_that_says_it_is_not_checked_yet():
+    # Live-site review 2026-11-20: every "not scouted" and "none" hospital on the list linked to a
+    # 404. Each now opens a page with the list's own words and what the reader can do instead.
+    fairbanks = {
+        **REAL_HOSPITAL,
+        "ccn": "020012",
+        "name": "FAIRBANKS MEMORIAL HOSPITAL",
+        "city": "FAIRBANKS",
+        "state": "AK",
+    }
+    kodiak = {**fairbanks, "ccn": "020013", "name": "KODIAK ISLAND HOSPITAL", "city": "KODIAK"}
+    nome = {**fairbanks, "ccn": "020014", "name": "NORTON SOUND HOSPITAL", "city": "NOME"}
+    client, engine = make_client()
+    seed(engine)
+    with session_scope(engine) as session:
+        for row in (fairbanks, kodiak, nome):
+            repo.upsert_hospital(session, row)
+        repo.add_review_item(
+            session, "020012", EVE_SKIP, {"reason": "scout found no official policy"}
+        )
+        repo.add_review_item(
+            session, "020012", EVE_SKIP, {"reason": "site blocks server fetches (403)"}
+        )
+        repo.add_review_item(session, "020013", EVE_SKIP, {})
+    listing = html.unescape(client.get("/atlas").text)
+    for ccn, line in (
+        ("020012", "FAIRBANKS, AK — not scouted (the hospital's website blocks automated reading)"),
+        ("020013", "KODIAK, AK — not scouted"),
+        ("020014", "NOME, AK — none"),
+    ):
+        page = client.get(f"/atlas/{ccn}")
+        assert page.status_code == 200, ccn
+        text = html.unescape(page.text)
+        assert line in listing and line in text, ccn  # the same words as the list
+        assert NOT_CHECKED in text
+        assert f"/atlas/{ccn}.json" not in text  # no link to a JSON that is not there
+        assert client.get(f"/atlas/{ccn}.json").status_code == 404
+    assert "KODIAK, AK — not scouted (" not in html.unescape(client.get("/atlas/020013").text)
+    # A published sheet and an unknown hospital answer as before.
+    assert NOT_CHECKED not in html.unescape(client.get("/atlas/220031").text)
+    assert client.get("/atlas/000000").status_code == 404
+
+
+def test_every_hospital_on_the_list_opens_a_page():
+    import re
+
+    client, engine = make_client()
+    seed(engine)
+    with session_scope(engine) as session:
+        repo.upsert_hospital(session, {**REAL_HOSPITAL, "ccn": "020014", "state": "AK"})
+        repo.add_review_item(session, "020014", EVE_SKIP, {"reason": "timed out"})
+        repo.upsert_hospital(session, {**REAL_HOSPITAL, "ccn": "020015", "state": "AK"})
+    links = re.findall(r'href="(/atlas/[0-9A-Z]+)"', client.get("/atlas").text)
+    assert len(links) == 3
+    for link in links:
+        assert client.get(link).status_code == 200, link

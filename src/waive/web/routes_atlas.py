@@ -1,7 +1,9 @@
 """Public, read-only atlas pages (spec §7: open, cited, versioned).
 
 Only published sheets are shown (audit rules-correctness-9): a hospital whose newest version is
-held is "under review", with no figures, until an admin publishes it again."""
+held is "under review", with no figures, until an admin publishes it again. A hospital with no
+sheet at all has a page too, which says it is not checked yet (live-site review, 2026-11-20:
+445 hospitals on the list linked to a 404)."""
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -17,6 +19,22 @@ from waive.web.deps import deps_of, render
 
 router = APIRouter()
 UNDER_REVIEW = "under_review"
+
+
+def _not_checked(session, hospital: HospitalRow) -> dict[str, str | None]:
+    """What the list says of a hospital with no sheet, for its own page: "not scouted" with the
+    cause when the Eve agent could not build it, else "none". The newest open item gives the
+    cause, as on the list."""
+    items = repo.open_review_items(session, ccn=hospital.ccn, kind=EVE_SKIP)
+    cause = plain_reason(str((items[-1].detail or {}).get("reason") or "")) if items else None
+    return {
+        "ccn": hospital.ccn,
+        "name": hospital.name,
+        "city": hospital.city,
+        "state": hospital.state,
+        "status": "not scouted" if items else "none",
+        "cause": cause,
+    }
 
 
 def _under_review(hospital: HospitalRow) -> dict[str, str]:
@@ -91,8 +109,12 @@ def atlas_sheet(request: Request, ccn: str) -> HTMLResponse:
         found = repo.published_sheet(session, ccn)
         if found is None:
             hospital = repo.get_hospital(session, ccn)
-            if hospital is None or repo.latest_sheet(session, ccn) is None:
+            if hospital is None:
                 raise KeyError(ccn)
+            if repo.latest_sheet(session, ccn) is None:
+                return render(
+                    request, "atlas_not_checked.html", hospital=_not_checked(session, hospital)
+                )
             return render(
                 request,
                 "atlas_under_review.html",

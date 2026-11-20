@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ hospital.name }}{% endblock %}
+{% block content %}
+<h1>{{ hospital.name }}</h1>
+<p class="muted">{{ hospital.city }}, {{ hospital.state }} — {{ hospital.status }}{% if hospital.cause %} ({{ hospital.cause }}){% endif %}</p>
+<p class="card status-unknown big">Not checked yet. We haven't verified a financial assistance policy for this hospital. You can ask the hospital's billing office for its financial assistance policy and application.</p>
+<p><a href="/atlas">All hospitals</a></p>
+{% endblock %}
