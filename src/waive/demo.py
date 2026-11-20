@@ -31,7 +31,7 @@ DEMO_DIR = Path("var/demo")
 
 # The spec's persona (§2): Rosa, 74, one-person household, $1,900 a month from Social Security,
 # an $1,850 bill after an ER visit. St. Example gives free care up to 250% FPL, so the answer is
-# "You likely do not have to pay this bill." Everything here is fictional.
+# "You may not have to pay this bill." Everything here is fictional.
 DEMO_BILL = BillTruth(
     hospital_name="St. Example Medical Center",
     hospital_phone="617-555-0100",

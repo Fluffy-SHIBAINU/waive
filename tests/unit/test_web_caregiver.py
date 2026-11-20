@@ -184,7 +184,7 @@ def test_a_ceiling_only_hospital_says_help_exists_and_the_hospital_decides_how_m
         assert "Good news. You can likely get help with this bill." in card.group(2)
         assert "decides how much help you get" in card.group(2)
         assert "free" not in card.group(2).lower()
-        assert "likely do not have to pay" not in page.text
+        assert "may not have to pay this bill" not in page.text
     review = client.get(caregiver).text
     result = review.split("<h2>Result</h2>", 1)[1].split("</div>", 1)[0]
     assert "Likely eligible for assistance at ST. EXAMPLE MEDICAL CENTER." in result

@@ -119,7 +119,7 @@ def test_full_flow_to_free_care(ctx):
     assert shown.annual_income == Decimal("22800")
     shown = set_household(ctx, links.case_id, 1, shown.annual_income, ())
     assert (shown.status, shown.tier) == ("evaluated", Tier.FREE)
-    assert "likely do not have to pay" in shown.senior_text
+    assert "may not have to pay this bill" in shown.senior_text
     assert "Policy says" in shown.caregiver_text
     assert shown.deadlines.application_deadline == date(2027, 5, 1)
     assert not shown.deadlines.anchor_confirmed  # the reader did not say it was the first bill

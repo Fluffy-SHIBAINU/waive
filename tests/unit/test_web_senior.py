@@ -93,7 +93,7 @@ def test_senior_flow_from_photo_to_result():
 
     result = client.post(f"{base}/income", files=photo(), follow_redirects=True)
     assert result.status_code == 200
-    assert "likely do not have to pay" in result.text
+    assert "may not have to pay this bill" in result.text
     assert "Read this to me" in result.text
     assert "1850" not in str(result.url)
 
@@ -130,7 +130,7 @@ NO_CHECKED_POLICY = "Waive does not have a checked policy for this hospital yet"
 
 def test_a_sheet_held_for_its_website_never_tells_the_senior_good_news():
     # Review of 7.13 (exp4) and audit rules-correctness-9: Real General's sheet, held until an
-    # admin confirms its website, still answered "Good news. You likely do not have to pay this
+    # admin confirms its website, still answered "Good news. You may not have to pay this
     # bill".
     client, links = seeded_client()
     engine = client.app.state.deps.engine
@@ -148,7 +148,7 @@ def test_a_sheet_held_for_its_website_never_tells_the_senior_good_news():
         client.get(f"/c/{links.caregiver_token}/result"),
     ):
         assert page.status_code == 200
-        assert "Good news" not in page.text and "likely do not have to pay" not in page.text
+        assert "Good news" not in page.text and "may not have to pay this bill" not in page.text
         assert NO_CHECKED_POLICY in page.text
     review = client.get(f"/c/{links.caregiver_token}").text
     assert NO_CHECKED_POLICY in review and "make my form" not in review
@@ -183,7 +183,7 @@ def test_the_senior_link_cannot_change_an_approved_case():
     for attempt in attempts:
         response = attempt()
         assert response.status_code == 200 and str(response.url).endswith("/result")
-        assert "likely do not have to pay" in response.text
+        assert "may not have to pay this bill" in response.text
         with session_scope(deps.engine) as session:
             row = session.get(CaseRow, links.case_id)
             assert row.status == "approved"
@@ -316,7 +316,7 @@ def test_a_qmb_card_short_circuits_to_a_not_owed_result_and_a_complaint_letter()
     )
     assert str(result.url).endswith("/result")  # no income step: the answer needs no income
     assert "not yours to pay" in result.text and "MassHealth or QMB card" in result.text
-    assert "Good news" not in result.text and "likely do not have to pay" not in result.text
+    assert "Good news" not in result.text and "may not have to pay this bill" not in result.text
     own = client.get(f"{caregiver}/result").text
     assert "not yours to pay" in own and "we make the letter" in own.lower()
     review = client.get(caregiver).text

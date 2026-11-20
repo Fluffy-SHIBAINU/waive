@@ -62,7 +62,7 @@ def test_every_step_from_photo_to_result_works_under_the_full_link():
 
     result = client.post(f"{base}/income", files=photo(), follow_redirects=True)
     assert result.status_code == 200 and str(result.url).endswith(f"{base}/result")
-    assert "likely do not have to pay" in result.text and "Read this to me" in result.text
+    assert "may not have to pay this bill" in result.text and "Read this to me" in result.text
     pages.append(result)
 
     # One link: no step sends the person to the limited link's pages.
@@ -101,7 +101,7 @@ def test_the_full_link_can_type_the_monthly_income_instead_of_a_photo():
 
     result = client.post(f"{base}/income", data={"monthly": "$1,900"}, follow_redirects=True)
     assert str(result.url).endswith(f"{base}/result")
-    assert "likely do not have to pay" in result.text
+    assert "may not have to pay this bill" in result.text
     # The size and the programs answered one step earlier are kept.
     assert sealed_of(client, links.case_id)["household"] == {
         "size": 2,
@@ -187,7 +187,7 @@ def test_the_limited_link_is_refused_on_everything_but_photos_and_the_result():
     assert client.get(f"{caregiver}/packet.pdf").status_code == 200
     # What the limited link is for still works.
     result = client.get(f"/s/{limited}/result")
-    assert result.status_code == 200 and "likely do not have to pay" in result.text
+    assert result.status_code == 200 and "may not have to pay this bill" in result.text
 
 
 def test_the_limited_link_keeps_its_own_pages_without_the_full_links_controls():
@@ -228,7 +228,7 @@ def test_the_full_links_steps_lead_to_the_result_once_the_case_is_approved():
     for attempt in attempts:
         response = attempt()
         assert response.status_code == 200 and str(response.url).endswith(f"{caregiver}/result")
-        assert "likely do not have to pay" in response.text
+        assert "may not have to pay this bill" in response.text
         assert status_of(client, links.case_id) == "approved"
         assert sealed_of(client, links.case_id)["household"] == {
             "size": 1,
@@ -374,7 +374,7 @@ def test_the_limited_link_never_sees_the_check_or_form_steps():
     client.post(f"{base}/approve")
     after = client.get(f"{limited}/result").text
     for page in (before, after):
-        assert "likely do not have to pay" in page and "Your helper will check this" in page
+        assert "may not have to pay this bill" in page and "Your helper will check this" in page
         assert "Check what we read" not in page and "Your form and reminders" not in page
         assert "/c/" not in page and "Federal Poverty Guidelines" not in page
     assert client.get(f"/c/{links.senior_token}/form").status_code == 403

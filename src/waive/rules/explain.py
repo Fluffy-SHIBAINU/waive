@@ -47,7 +47,7 @@ def senior_message(
         )
     if result.tier is Tier.FREE:
         return (
-            "Good news. You likely do not have to pay this bill. "
+            "Good news. You may not have to pay this bill. "
             f"{hospital_name} gives free care to people like you. "
             "We can fill in the form for you."
         )

@@ -21,7 +21,9 @@ def test_senior_messages_are_short_and_hedged():
         sentences = [part for part in re.split(r"[.!?]\s*", message) if part]
         assert all(len(sentence.split()) <= 14 for sentence in sentences), message
         assert "guarantee" not in message.lower()
-    assert "likely" in senior_message(ALL_TIERS[0], "St. Example")
+    # The free-care message is hedged ("may"), never a flat "you do not have to pay".
+    free = senior_message(ALL_TIERS[0], "St. Example")
+    assert "may not have to pay this bill" in free and "do not have to pay" not in free
     assert "60%" in senior_message(ALL_TIERS[1], "St. Example")
 
 

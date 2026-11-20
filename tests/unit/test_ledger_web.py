@@ -409,7 +409,7 @@ def test_the_result_screen_shows_the_expect_lines_under_the_full_link_only():
     assert corrected.status_code == 303
     result = client.get(f"{full}/result")
     assert result.status_code == 200
-    assert "likely do not have to pay" in result.text
+    assert "may not have to pay this bill" in result.text
     assert "<h2>What to expect here</h2>" in result.text
     for line in EXPECT_LINES:
         assert f'<p class="big">{line}</p>' in result.text, line
@@ -417,10 +417,12 @@ def test_the_result_screen_shows_the_expect_lines_under_the_full_link_only():
     assert "<p>What to do: If you have both Medicare and Medicaid" in result.text
     # The lines sit between the answer and "What happens next".
     assert result.text.index("What to expect here") < result.text.index("What happens next")
-    assert result.text.index("likely do not have to pay") < result.text.index("What to expect here")
+    assert result.text.index("may not have to pay this bill") < result.text.index(
+        "What to expect here"
+    )
     # The limited link sees the same answer and none of the ledger.
     limited = client.get(f"/s/{links.senior_token}/result")
-    assert limited.status_code == 200 and "likely do not have to pay" in limited.text
+    assert limited.status_code == 200 and "may not have to pay this bill" in limited.text
     assert "What to expect here" not in limited.text
     for line in EXPECT_LINES:
         assert line not in limited.text, line
@@ -433,7 +435,7 @@ def test_the_result_screen_has_no_block_for_a_hospital_without_ledger_rows():
     client.post(f"{full}/bill", files=photo())
     client.post(f"{full}/correct", data={"annual_income": "22800", "size": "1"})
     result = client.get(f"{full}/result")
-    assert result.status_code == 200 and "likely do not have to pay" in result.text
+    assert result.status_code == 200 and "may not have to pay this bill" in result.text
     assert "What to expect here" not in result.text and "What to do" not in result.text
 
 

@@ -111,7 +111,7 @@ def finish(client, base):
     client.post(f"{base}/confirm", data={"answer": "yes"})
     client.post(f"{base}/household", data={"size": "1", "programs": "none"})
     result = client.post(f"{base}/income", data={"monthly": "1900"}, follow_redirects=True)
-    assert str(result.url).endswith("/result") and "likely do not have to pay" in result.text
+    assert str(result.url).endswith("/result") and "may not have to pay this bill" in result.text
     return result
 
 
@@ -353,7 +353,7 @@ def test_saving_needs_the_full_link():
     # And its pages make no offer.
     finish(client, base)
     limited = client.get(f"/s/{links.senior_token}/result")
-    assert limited.status_code == 200 and "likely do not have to pay" in limited.text
+    assert limited.status_code == 200 and "may not have to pay this bill" in limited.text
     for word in ("Save this case", "Saved to your account", "/account"):
         assert word not in limited.text
 

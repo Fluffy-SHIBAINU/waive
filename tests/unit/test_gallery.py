@@ -97,7 +97,7 @@ def test_plan_shots_walks_the_one_link_flow_and_every_get_page_renders(tmp_path)
     # The result changes once the case is approved (its button then leads to the form), so it
     # is kept as it looks when the person first sees it.
     result = by_name["06-result-phone"].html
-    assert "likely do not have to pay" in result and "Check what we read" in result
+    assert "may not have to pay this bill" in result and "Check what we read" in result
     check = by_name["07-check-laptop"].html
     # The pre-approval page already contains the word "Approved" (the by-hand outcome form's
     # "Approved: free care" option), so the assertion is on the approval banner.
