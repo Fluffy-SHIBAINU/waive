@@ -67,10 +67,12 @@ class Settings(BaseSettings):
     # family's session cookie except paths under these prefixes, comma-separated. Open for
     # reading (design §5.5): the home page ("/" is that page alone, never a prefix), the atlas,
     # the confirm page and the start behind it, the home page's own start, the senior and
-    # caregiver links, the public counts, health, robots and static files. The account pages,
-    # the admin console and the metrics stay walled.
+    # caregiver links, the public counts, the privacy and terms addresses (they lead to the
+    # family's site), health, robots and static files. The account pages, the admin console and
+    # the metrics stay walled.
     wall_exempt_prefixes: str = (
-        "/,/atlas,/start,/cases,/s/,/c/,/stats,/healthz,/robots.txt,/favicon.ico,/static/"
+        "/,/atlas,/start,/cases,/s/,/c/,/stats,/privacy,/terms,"
+        "/healthz,/robots.txt,/favicon.ico,/static/"
     )
     # Local development only: this address stands in for a session, and only for a request
     # that arrived at localhost. The verifier ignores it whenever `env` is production.

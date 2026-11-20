@@ -150,6 +150,8 @@ def test_the_exempt_prefixes_come_from_the_setting():
         "/s/",
         "/c/",
         "/stats",
+        "/privacy",
+        "/terms",
         "/healthz",
         "/robots.txt",
         "/favicon.ico",
@@ -247,6 +249,19 @@ def test_the_root_entry_opens_the_home_page_alone():
     assert walled.get("/", headers=cookie("garbage")).status_code == 200 and seen["user"] is None
     bare = TestClient(Wall(inner, exempt_prefixes=("/open",), env={"WAIVE_ENV": "development"}))
     assert bare.get("/", headers=NAV, follow_redirects=False).status_code == 303
+
+
+def test_the_privacy_and_terms_addresses_lead_to_kindreds_pages_without_a_session():
+    """Live-site review 2026-11-20: Kindred's privacy and terms pages are on kindred-ai.dev; the
+    same addresses on Waive lead there, for a page load and a fetch alike, signed in or not."""
+    c = client()
+    for path in ("/privacy", "/terms"):
+        for headers in (NAV, {}, cookie(token())):
+            answer = get(c, path, **headers)
+            assert answer.status_code == 307, (path, headers)
+            assert answer.headers["location"] == f"https://kindred-ai.dev{path}"
+    page = get(c, "/", **NAV).text
+    assert '<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>' in page
 
 
 # ── with a session ──────────────────────────────────────────────────────────

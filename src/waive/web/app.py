@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import OperationalError
@@ -25,6 +25,10 @@ from waive.web.limits import BodyLimit, RateLimiter, TooManyRequests, UploadTooL
 from waive.web.plain import plain_lines
 from waive.web.signin import home_page
 from waive.web.wall import Wall
+
+# Kindred's privacy and terms pages live on the family's site; Waive's addresses lead there. A
+# temporary redirect, so browsers do not keep it if Waive ever gets pages of its own.
+LEGAL_SITE = "https://kindred-ai.dev"
 
 ROBOTS = """User-agent: *
 Disallow: /start
@@ -151,6 +155,14 @@ def create_app(
         ceiling), and the private addresses, whose pages say noindex too (web/headers.py). The
         atlas is meant to be found."""
         return PlainTextResponse(ROBOTS)
+
+    @app.get("/privacy")
+    def privacy() -> RedirectResponse:
+        return RedirectResponse(f"{LEGAL_SITE}/privacy", status_code=307)
+
+    @app.get("/terms")
+    def terms() -> RedirectResponse:
+        return RedirectResponse(f"{LEGAL_SITE}/terms", status_code=307)
 
     @app.exception_handler(PermissionError)
     def forbidden(request: Request, exc: PermissionError) -> HTMLResponse:
