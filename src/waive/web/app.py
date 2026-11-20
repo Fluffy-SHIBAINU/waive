@@ -23,7 +23,7 @@ from waive.web.deps import STATIC_DIR, TEMPLATES_DIR, Deps, render, today_utc
 from waive.web.headers import PrivateHeaders
 from waive.web.limits import BodyLimit, RateLimiter, TooManyRequests, UploadTooLarge
 from waive.web.plain import plain_lines
-from waive.web.signin import home_page
+from waive.web.signin import home_page, kindred_reader, sign_in_url
 from waive.web.wall import Wall
 
 # Kindred's privacy and terms pages live on the family's site; Waive's addresses lead there. A
@@ -111,6 +111,9 @@ def create_app(
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     # `{{ cited.value | plain(path) }}`: cited atlas values in plain language (atlas_sheet.html).
     templates.env.filters["plain"] = plain_lines
+    # The footer's Kindred line (base.html): who is signed in, and where "Sign in" goes.
+    templates.env.globals["kindred_reader"] = kindred_reader
+    templates.env.globals["sign_in_url"] = sign_in_url
     ledger_web.install(templates, engine)
     app.state.deps = Deps(
         engine=engine,

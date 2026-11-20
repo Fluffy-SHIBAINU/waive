@@ -21,8 +21,9 @@ from waive.auth import accounts, sessions
 from waive.auth.oidc import GoogleSignIn
 from waive.cases.service import CaseContext, summarize
 from waive.db import session_scope
+from waive.web import kindred_auth
 from waive.web.deps import deps_of, render
-from waive.web.headers import PRIVATE_HEADERS
+from waive.web.headers import PRIVATE_HEADERS, PRIVATE_PREFIXES
 
 SESSION_COOKIE = "waive_session"
 SESSION_SECONDS = int(sessions.LIFETIME.total_seconds())
@@ -60,6 +61,21 @@ def from_this_site(request: Request) -> bool:
     be used for this: pages sent with `Referrer-Policy: no-referrer` post with `Origin: null`.)
     A browser too old to send the header is covered by SameSite alone."""
     return request.headers.get("sec-fetch-site", "same-origin") in ("same-origin", "none")
+
+
+def kindred_reader(request: Request) -> dict | None:
+    """The Kindred session the wall found on this request, or None: an open page reached
+    without one. The footer (base.html) says who is signed in only when there is someone."""
+    return getattr(request.state, "kindred_user", None)
+
+
+def sign_in_url(request: Request) -> str:
+    """Where the footer's "Sign in" goes: the Issuer's login, coming back to this page. Under a
+    case's link or another private address it comes back to the home page instead, so a link
+    that opens someone's case never travels to another site."""
+    if request.url.path.startswith(PRIVATE_PREFIXES):
+        return kindred_auth.login_url(str(request.base_url))
+    return kindred_auth.login_url(str(request.url))
 
 
 def signed_in(request: Request, session: Session) -> int | None:

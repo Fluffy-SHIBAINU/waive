@@ -264,6 +264,30 @@ def test_the_privacy_and_terms_addresses_lead_to_kindreds_pages_without_a_sessio
     assert '<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>' in page
 
 
+def test_without_a_session_the_footer_offers_sign_in_and_never_sign_out():
+    """Live-site review 2026-11-20: logged-out readers saw "Signed in to Kindred · Sign out".
+    Without a session the footer offers "Sign in" to the Issuer's login, coming back to the
+    page; under a case's link it comes back to the home page, so the link stays on the site."""
+    import re
+
+    c = seeded_client()
+    for path in ("/", "/atlas", "/atlas/229999", "/atlas?q=example"):
+        page = get(c, path, **NAV)
+        assert page.status_code == 200, path
+        assert "Signed in to Kindred" not in page.text and "Sign out" not in page.text, path
+        back = quote(f"http://testserver{path}", safe="")
+        assert f'<a class="sign-in" href="{LOGIN}{back}">Sign in</a>' in page.text, path
+    started = c.post("/start", data={"ccn": "229999", "source": "ccn_link"}, follow_redirects=False)
+    link = started.headers["location"]
+    case_page = get(c, link, **NAV).text
+    [href] = re.findall(r'<a class="sign-in" href="([^"]+)">Sign in</a>', case_page)
+    assert href == LOGIN + quote("http://testserver/", safe="")
+    assert link.split("/")[2] not in href  # the case's token never leaves the site
+    # With a session the line is the sign-out form, and no "Sign in" link.
+    signed = get(c, "/", **NAV, **cookie(token())).text
+    assert "Signed in to Kindred" in signed and 'class="sign-in"' not in signed
+
+
 # ── with a session ──────────────────────────────────────────────────────────
 
 

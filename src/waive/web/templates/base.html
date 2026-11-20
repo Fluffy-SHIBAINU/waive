@@ -16,10 +16,14 @@
 <p>Waive never asks for money, card numbers or bank logins.</p>
 <p>Results are estimates. The hospital makes the final decision.</p>
 <p class="legal"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
+{% if kindred_reader(request) %}
 <form class="kindred" method="post" action="https://id.kindred-ai.dev/logout">
 <input type="hidden" name="return_to" value="https://www.kindred-ai.dev/">
 Signed in to Kindred · <button type="submit" class="link">Sign out</button>
 </form>
+{% else %}
+<p class="kindred"><a class="sign-in" href="{{ sign_in_url(request) }}">Sign in</a></p>
+{% endif %}
 </footer>
 {% block scripts %}{% endblock %}
 {% if bar %}<script src="/static/case.js"></script>{% endif %}
