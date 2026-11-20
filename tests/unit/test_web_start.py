@@ -160,6 +160,8 @@ def test_the_public_counts_cover_the_sheets_by_state_without_the_demo_hospital()
     assert client.get("/stats").json() == {
         "cases": {"total": 0, "by_source": {"ccn_link": 0, "other": 0}},
         "sheets": {"published": 1, "held": 0, "by_state": {"MA": {"published": 1, "held": 0}}},
+        # The demo hospital is not listed; the Washington district is listed but not a nonprofit.
+        "hospitals": {"total": 2, "nonprofit": 1},
     }
     with session_scope(engine) as session:
         published, _ = repo.latest_sheet(session, "220031")

@@ -1,7 +1,9 @@
 """Public atlas metrics (spec §16): counts, ages, accuracy and credits — never personal data.
 
 Also `/stats` (design §5.5), the counts another Kindred product reads without a session: cases
-by where they started and the atlas's sheets by status and state. Counts only, never a case."""
+by where they started, the atlas's sheets by status and state, and the hospitals the atlas lists
+with the nonprofits among them (kindred-ai.dev reads that count at deploy). Counts only, never a
+case."""
 
 from typing import Any
 
@@ -12,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from waive.atlas import repo
 from waive.atlas.metrics import Metrics, atlas_metrics, metrics_json
+from waive.atlas.registry import NONPROFIT_PREFIX
 from waive.db import CaseRow, HospitalRow, SheetRow, session_scope
 from waive.web.deps import deps_of, render
 
@@ -49,9 +52,18 @@ def public_stats(session: Session) -> dict[str, Any]:
             continue
         totals[status] += count
         by_state.setdefault(state, dict.fromkeys(COUNTED, 0))[status] += count
+    # Every hospital the atlas lists (the demo hospital is not listed), and the nonprofits among
+    # them: Washington's public hospital districts are in the atlas but are not nonprofits.
+    listed = (
+        select(func.count())
+        .select_from(HospitalRow)
+        .where(HospitalRow.ccn.not_in(list(repo.DEMO_CCNS)))
+    )
+    nonprofit = listed.where(HospitalRow.ownership.startswith(NONPROFIT_PREFIX))
     return {
         "cases": {"total": sum(by_source.values()), "by_source": by_source},
         "sheets": {**totals, "by_state": dict(sorted(by_state.items()))},
+        "hospitals": {"total": session.scalar(listed), "nonprofit": session.scalar(nonprofit)},
     }
 
 
