@@ -27,7 +27,8 @@ from tests.unit.test_web_app import make_client
 from tests.unit.test_web_auth import rows
 from tests.unit.test_web_senior import HOSPITAL, FakeAI, photo
 
-# The home page between <main> and </main> as it was before sign-in existed.
+# The home page between <main> and </main> as it was before sign-in existed, with the note that
+# cases start for Massachusetts hospitals only (live-site review, 2026-11-20).
 HOME_AS_BEFORE = """
 
 <h1>Hospital bills you may not have to pay</h1>
@@ -38,6 +39,7 @@ HOME_AS_BEFORE = """
   <select id="state" name="state" required>
     <option value="MA" selected>Massachusetts</option>
   </select>
+  <p class="muted hint">Right now you can start a case for Massachusetts hospitals. Hospital in another state? Look up its policy in <a href="/atlas">Browse hospital policies</a>.</p>
   <button type="submit" class="btn primary">Start a case</button>
 </form>
 <p><a href="/atlas">Browse hospital policies</a></p>
@@ -256,7 +258,10 @@ def test_the_home_page_shows_your_cases_only_once_there_are_some_newest_first():
         )
     page = client.get("/")
     text = page.text
-    assert text.index("Start a case") < text.index("Your cases") < text.index("/atlas")
+    # "Your cases" sits between the start and the closing atlas link (the note under the state
+    # picker links the atlas too, above the start).
+    bottom_link = '<p><a href="/atlas">Browse hospital policies</a></p>'
+    assert text.index("Start a case") < text.index("Your cases") < text.index(bottom_link)
     # Newest first: the day it started, the hospital once a bill was read, how far it got.
     assert opened_from_history(page) == [
         f"/account/cases/{case_id_of(client, newer)}",

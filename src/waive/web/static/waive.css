@@ -13,6 +13,8 @@ h2 { font-size: 1.25rem; margin: 24px 0 8px; }
 .lead { font-size: 1.1rem; }
 .big { font-size: 1.35rem; line-height: 1.4; }
 .stack { display: grid; gap: 16px; }
+/* A line of help inside a form's stack: the stack's gap spaces it, not its own margins. */
+.stack .hint { margin: 0; }
 label { font-weight: 600; }
 input, select, textarea { font: inherit; width: 100%; min-height: 56px; padding: 12px; border: 2px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); }
 .btn { display: block; width: 100%; min-height: 56px; padding: 14px 18px; font: inherit; font-weight: 700; text-align: center; text-decoration: none; color: var(--ink); background: var(--tint); border: 2px solid var(--accent); border-radius: 12px; cursor: pointer; }
