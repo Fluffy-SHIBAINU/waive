@@ -139,6 +139,11 @@ def test_health_and_static_files_stay_open():
     c = client()
     assert get(c, "/healthz", **NAV).json() == {"ok": True}
     assert get(c, "/static/waive.css").status_code == 200
+    # Round 3 review: /favicon.ico answered 404, an error in every visitor's console.
+    icon = get(c, "/favicon.ico")
+    assert icon.status_code == 200 and icon.headers["content-type"] == "image/x-icon"
+    assert icon.content[:4] == b"\x00\x00\x01\x00"
+    assert '<link rel="icon" href="/favicon.ico">' in get(c, "/", **NAV).text
 
 
 def test_the_exempt_prefixes_come_from_the_setting():

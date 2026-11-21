@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import OperationalError
@@ -160,6 +160,11 @@ def create_app(
         ceiling), and the private addresses, whose pages say noindex too (web/headers.py). The
         atlas is meant to be found."""
         return PlainTextResponse(ROBOTS)
+
+    @app.get("/favicon.ico")
+    def favicon() -> FileResponse:
+        """Kindred's mark, which browsers ask for at this address (a 404 here shows in the console)."""
+        return FileResponse(STATIC_DIR / "favicon.ico", media_type="image/x-icon")
 
     @app.get("/privacy")
     def privacy() -> RedirectResponse:
