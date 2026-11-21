@@ -104,7 +104,11 @@ def test_state_programs_name_then_how_to_apply():
         )
     ]
     assert plain_lines(programs, "programs.state_programs") == [
-        "Health Safety Net (Massachusetts). Apply through the MassHealth application."
+        "Health Safety Net (Massachusetts): Apply through the MassHealth application."
+    ]
+    # No way to apply given: the name alone, never a dangling colon.
+    assert plain_lines([StateProgram(name="WIC", how_to_apply=" ")], "programs.state_programs") == [
+        "WIC"
     ]
 
 

@@ -33,7 +33,7 @@ FIELD_LABELS: dict[str, str] = {
     "eligibility.insured_patients_covered": "Open to people with insurance",
     "eligibility.min_balance": "Smallest bill that qualifies",
     "eligibility.services_excluded": "Services not covered",
-    "programs.presumptive": "Can approve without an application",
+    "programs.presumptive": "Qualify automatically",
     "programs.state_programs": "State programs",
     "apply.form_url": "Application form",
     "apply.form_version": "Form version",
@@ -49,8 +49,8 @@ FIELD_LABELS: dict[str, str] = {
     "contacts.hours": "Hours",
     "contacts.languages": "Languages",
     "coverage.facilities": "Hospitals and sites covered",
-    "coverage.provider_list_url": "List of covered doctors",
-    "coverage.covered_providers": "Doctors covered",
+    "coverage.provider_list_url": "List of covered providers",
+    "coverage.covered_providers": "Providers covered",
 }
 
 
@@ -104,7 +104,7 @@ def _plain(value: Any, field: str) -> str:
         band = f"Up to {high}%" if value.min_fpl_exclusive == 0 else f"Above {low}% up to {high}%"
         return f"{band} of FPL: {value.discount_percent}% discount"
     if isinstance(value, StateProgram):
-        return f"{value.name}. {value.how_to_apply}"
+        return f"{value.name}: {value.how_to_apply}" if value.how_to_apply.strip() else value.name
     if isinstance(value, SubmitMethod):
         return f"{_humanise(value.kind)}: {value.detail}"
     return str(value)
