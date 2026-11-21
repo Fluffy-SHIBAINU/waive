@@ -216,7 +216,10 @@ def test_the_block_in_the_known_state_has_three_cards_with_advice_and_sources():
     # Plain words only: no enum names, no Python values, and the sheet above is still there.
     for ugly in ("promises_more", "MetricStatus", "None", "True", "[", "]"):
         assert ugly not in block, ugly
-    assert "Free care if income is up to" in page.text and "household income at or below 250%" in page.text
+    assert (
+        "Free care if income is up to" in page.text
+        and "household income at or below 250%" in page.text
+    )
 
 
 def test_the_block_in_the_unknown_state_says_what_is_missing_and_gives_no_advice():
