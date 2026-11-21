@@ -288,6 +288,20 @@ def test_without_a_session_the_footer_offers_sign_in_and_never_sign_out():
     assert "Signed in to Kindred" in signed and 'class="sign-in"' not in signed
 
 
+def test_signed_out_the_ledger_button_goes_to_sign_in_and_never_to_raw_json():
+    """Round 3 review 2026-11-22: a signed-out reader following "Rank hospitals by how they
+    behave" from /atlas could get the wall's JSON. Signed out, the button goes straight to the
+    Issuer's login, coming back to /ledger; signed in, it goes to /ledger."""
+    import re
+
+    c = seeded_client()
+    button = re.compile(r'<a href="([^"]+)" class="btn">Rank hospitals by how they behave</a>')
+    [href] = button.findall(get(c, "/atlas", **NAV).text)
+    assert href == LOGIN + quote("http://testserver/ledger", safe="")
+    [href] = button.findall(get(c, "/atlas", **NAV, **cookie(token())).text)
+    assert href == "/ledger"
+
+
 # ── with a session ──────────────────────────────────────────────────────────
 
 

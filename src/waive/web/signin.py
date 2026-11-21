@@ -69,10 +69,13 @@ def kindred_reader(request: Request) -> dict | None:
     return getattr(request.state, "kindred_user", None)
 
 
-def sign_in_url(request: Request) -> str:
+def sign_in_url(request: Request, path: str | None = None) -> str:
     """Where the footer's "Sign in" goes: the Issuer's login, coming back to this page. Under a
     case's link or another private address it comes back to the home page instead, so a link
-    that opens someone's case never travels to another site."""
+    that opens someone's case never travels to another site. With `path` (a walled page such as
+    "/ledger"), the login comes back to that page instead."""
+    if path is not None:
+        return kindred_auth.login_url(str(request.base_url) + path.lstrip("/"))
     if request.url.path.startswith(PRIVATE_PREFIXES):
         return kindred_auth.login_url(str(request.base_url))
     return kindred_auth.login_url(str(request.url))

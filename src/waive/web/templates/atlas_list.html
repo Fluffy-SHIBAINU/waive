@@ -10,6 +10,7 @@
 {% for row in rows %}
 <div class="card"><a href="/atlas/{{ row.ccn }}"><strong>{{ row.name }}</strong></a><br>{{ row.city }}, {{ row.state }} — {{ row.status }}{% if row.version %} (version {{ row.version }}){% elif row.cause %} ({{ row.cause }}){% endif %}</div>
 {% else %}<p>No hospitals match.</p>{% endfor %}
-<p><a href="/ledger" class="btn">Rank hospitals by how they behave</a></p>
+{# The ledger needs a Kindred session: signed out, the button goes to the sign-in, which comes back to it. #}
+<p><a href="{% if kindred_reader(request) %}/ledger{% else %}{{ sign_in_url(request, '/ledger') }}{% endif %}" class="btn">Rank hospitals by how they behave</a></p>
 <p class="muted">Open data, CC BY 4.0. Every documented value shows the exact sentence it came from.</p>
 {% endblock %}
