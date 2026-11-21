@@ -5,8 +5,29 @@ from pathlib import Path
 import pytest
 
 from waive.atlas.samples import st_example_sheet
-from waive.atlas.schema import DiscountTier, DocType, ProcedureSheet, StateProgram, SubmitMethod
-from waive.web.plain import plain_lines
+from waive.atlas.schema import (
+    SECTIONS,
+    DiscountTier,
+    DocType,
+    ProcedureSheet,
+    StateProgram,
+    SubmitMethod,
+)
+from waive.web.plain import FIELD_LABELS, field_label, plain_lines
+
+
+def test_every_sheet_field_has_a_plain_label_and_no_label_is_a_key():
+    paths = {
+        f"{section}.{name}"
+        for section in SECTIONS
+        for name in ProcedureSheet.model_fields[section].annotation.model_fields
+    }
+    assert set(FIELD_LABELS) == paths
+    assert all("." not in label and "_" not in label for label in FIELD_LABELS.values())
+    assert field_label("eligibility.asset_test") == "Counts savings and other assets"
+    # A field added later reads as words until it gets its own label.
+    assert field_label("apply.some_new_field") == "Some new field"
+
 
 PUBLISHED_ATLAS = Path(__file__).resolve().parents[2] / "data" / "atlas" / "ma.json"
 # Sheets published before the structurer refused lists where the schema wants text held

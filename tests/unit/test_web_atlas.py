@@ -35,7 +35,8 @@ def test_atlas_pages_and_json():
     assert listing.status_code == 200
     assert "REAL GENERAL HOSPITAL" in listing.text and "published" in listing.text
     page = client.get("/atlas/220031")
-    assert "free_care_max_fpl" in page.text and "250" in page.text
+    assert "Free care if income is up to" in page.text and "250" in page.text
+    assert "free_care_max_fpl" not in page.text
     assert "household income at or below 250%" in page.text
     assert "example.org" in page.text
     data = client.get("/atlas/220031.json").json()
@@ -130,7 +131,10 @@ def test_a_ceiling_only_sheet_reads_as_the_ceiling_and_never_as_free_care():
         publish_sheet(session, sheet.model_copy(update={"hospital": real_sheet().hospital}))
     page = client.get("/atlas/220031")
     assert page.status_code == 200
-    assert "eligibility.assistance_ceiling_fpl" in page.text
+    assert "Help if income is up to" in page.text
+    # Readers see plain labels; the field keys are only in the JSON download.
+    assert "eligibility." not in page.text and "assistance_ceiling_fpl" not in page.text
+    assert "Download the data (JSON)" in page.text
     assert (
         "Assistance up to 400% of the federal poverty level; the hospital decides the amount"
         in page.text

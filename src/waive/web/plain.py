@@ -23,6 +23,42 @@ DOC_LABELS: dict[DocType, str] = {
     DocType.OTHER: "Other documents",
 }
 
+# What a reader sees in place of each sheet field's key; the keys appear only in the JSON download.
+FIELD_LABELS: dict[str, str] = {
+    "eligibility.free_care_max_fpl": "Free care if income is up to",
+    "eligibility.discount_tiers": "Discounts by income",
+    "eligibility.assistance_ceiling_fpl": "Help if income is up to",
+    "eligibility.asset_test": "Counts savings and other assets",
+    "eligibility.residency": "Where you must live",
+    "eligibility.insured_patients_covered": "Open to people with insurance",
+    "eligibility.min_balance": "Smallest bill that qualifies",
+    "eligibility.services_excluded": "Services not covered",
+    "programs.presumptive": "Can approve without an application",
+    "programs.state_programs": "State programs",
+    "apply.form_url": "Application form",
+    "apply.form_version": "Form version",
+    "apply.documents_required": "Documents to send",
+    "apply.documents_reported": "Documents people were asked for",
+    "apply.submit_methods": "How to send it",
+    "apply.window_days_from_first_bill": "Time to apply after the first bill",
+    "apply.decision_days": "Time to decide",
+    "apply.decision_days_reported": "Time to decide, as people report it",
+    "collections.eca_wait_days": "Days before collection actions",
+    "collections.collection_agencies": "Collection agencies",
+    "contacts.phone": "Phone",
+    "contacts.hours": "Hours",
+    "contacts.languages": "Languages",
+    "coverage.facilities": "Hospitals and sites covered",
+    "coverage.provider_list_url": "List of covered doctors",
+    "coverage.covered_providers": "Doctors covered",
+}
+
+
+def field_label(path: str) -> str:
+    """The plain label for a sheet field ("eligibility.asset_test" reads "Counts savings and other
+    assets"). A field added later without a label reads as its own name in words, never as a key."""
+    return FIELD_LABELS.get(path) or path.rsplit(".", 1)[-1].replace("_", " ").capitalize()
+
 
 def plain_lines(value: Any, path: str = "") -> list[str]:
     """Short lines of plain English for one cited value. `path` is the sheet field
