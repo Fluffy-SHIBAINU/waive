@@ -203,15 +203,15 @@ def test_the_sheet_status_comes_from_the_newest_version_and_links_only_when_one_
     text = client.get("/ledger").text
     # Hospital 0 was published and then held: the held version is the newest one.
     assert '<a href="/atlas/220000"><strong>HOSPITAL 00</strong></a>' in text
-    assert "<br>TOWN 00, MA — under review" in text
+    assert "<br>TOWN 00, MA · under review" in text
     assert '<a href="/atlas/220003"><strong>HOSPITAL 03</strong></a>' in text
-    assert "<br>TOWN 03, MA — published" in text
+    assert "<br>TOWN 03, MA · published" in text
     assert '<a href="/atlas/220001"><strong>HOSPITAL 01</strong></a>' in text
-    assert "<br>TOWN 01, NJ — under review" in text
-    assert "<strong>HOSPITAL 02</strong><br>TOWN 02, NY — no policy sheet yet" in text
+    assert "<br>TOWN 01, NJ · under review" in text
+    assert "<strong>HOSPITAL 02</strong><br>TOWN 02, NY · no policy sheet yet" in text
     assert 'href="/atlas/220002"' not in text
-    assert text.count("— published") == 9 and text.count("— under review") == 11
-    assert text.count("— no policy sheet yet") == 10
+    assert text.count("· published") == 9 and text.count("· under review") == 11
+    assert text.count("· no policy sheet yet") == 10
     # The demo hospital has a metrics row and a sheet and still never appears.
     assert DEMO["name"] not in text and DEMO["ccn"] not in text
 

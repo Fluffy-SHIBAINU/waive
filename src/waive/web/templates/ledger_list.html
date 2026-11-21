@@ -15,7 +15,7 @@
   <button class="btn" type="submit">Show</button>
 </form>
 {% for row in rows %}
-<div class="card">{% if row.has_sheet %}<a href="/atlas/{{ row.ccn }}"><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}<br>{{ row.city }}, {{ row.state }} — {{ row.sheet_status }}
+<div class="card">{% if row.has_sheet %}<a href="/atlas/{{ row.ccn }}"><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}<br>{{ row.city }}, {{ row.state }} · {{ row.sheet_status }}
   <p class="muted">Seniors at risk: {{ row.exposure_label | capitalize if row.exposure_label else "not enough data" }} · Free care: {% if row.gap_headline %}{{ row.gap_headline[0] | lower }}{{ row.gap_headline[1:] }}{% else %}not enough data{% endif %} · Collections: {{ row.collections_words or "not reported" }}</p>
 </div>
 {% else %}<p>No hospitals have ledger data yet.</p>{% endfor %}

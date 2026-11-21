@@ -14,6 +14,6 @@
 </div>
 {% endfor %}
 <h2>Sources</h2>
-{% for source in sheet.sources %}<p>{% if source.url %}<a href="{{ source.url }}">{{ source.title or source.url.split("/")[2] }}</a>{% else %}{{ source.title }}{% endif %} — fetched {{ source.fetched_on }}</p>{% endfor %}
+{% for source in sheet.sources %}<p>{% if source.url %}<a href="{{ source.url }}">{{ source.title or source.url.split("/")[2] }}</a>{% else %}{{ source.title }}{% endif %}, fetched {{ source.fetched_on }}</p>{% endfor %}
 </div>
 {% endblock %}

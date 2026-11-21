@@ -104,7 +104,7 @@ def _plain(value: Any, field: str) -> str:
         band = f"Up to {high}%" if value.min_fpl_exclusive == 0 else f"Above {low}% up to {high}%"
         return f"{band} of FPL: {value.discount_percent}% discount"
     if isinstance(value, StateProgram):
-        return f"{value.name} — {value.how_to_apply}"
+        return f"{value.name}. {value.how_to_apply}"
     if isinstance(value, SubmitMethod):
         return f"{_humanise(value.kind)}: {value.detail}"
     return str(value)

@@ -338,11 +338,11 @@ def test_the_ledger_list_filters_by_state_and_links_only_hospitals_with_a_sheet(
     assert '<button class="btn" type="submit">Show</button>' in text
     # Published and under review both link; no sheet, no link.
     assert '<a href="/atlas/220031"><strong>REAL GENERAL HOSPITAL</strong></a>' in text
-    assert "<br>WORCESTER, MA — published" in text
+    assert "<br>WORCESTER, MA · published" in text
     assert '<a href="/atlas/310001"><strong>JERSEY GENERAL</strong></a>' in text
-    assert "<br>NEWARK, NJ — under review" in text
+    assert "<br>NEWARK, NJ · under review" in text
     assert 'href="/atlas/220032"' not in text and "<strong>HALF MEMORIAL</strong>" in text
-    assert "<br>LOWELL, MA — no policy sheet yet" in text
+    assert "<br>LOWELL, MA · no policy sheet yet" in text
     assert (
         '<p class="muted">Seniors at risk: High · Free care: promises a lot, spends little on '
         "free care · Collections: Takes legal action, reports to credit agencies</p>"

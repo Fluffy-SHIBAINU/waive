@@ -184,11 +184,11 @@ def test_atlas_list_says_why_a_hospital_without_a_sheet_was_not_scouted():
         [item] = [i for i in repo.open_review_items(session, kind=EVE_SKIP) if i.ccn == "020015"]
         repo.set_review_status(session, item.id, "resolved")
     page = html.unescape(client.get("/atlas").text)
-    assert "FAIRBANKS, AK — not scouted (the hospital's website blocks automated reading)" in page
-    assert "KODIAK, AK — not scouted (no official financial assistance policy found online)" in page
-    assert "NOME, AK — none" in page and "SITKA, AK — none" in page
+    assert "FAIRBANKS, AK · not scouted (the hospital's website blocks automated reading)" in page
+    assert "KODIAK, AK · not scouted (no official financial assistance policy found online)" in page
+    assert "NOME, AK · none" in page and "SITKA, AK · none" in page
     # Real General has a skip item too, but its sheet decides what the list says.
-    assert "WORCESTER, MA — published (version 1)" in page
+    assert "WORCESTER, MA · published (version 1)" in page
     assert page.count("not scouted") == 2
     # The search narrows the list as before.
     assert "not scouted" not in client.get("/atlas?q=real").text
@@ -213,9 +213,9 @@ def test_atlas_list_shows_an_unfamiliar_reason_as_written_and_escaped():
         repo.add_review_item(session, "020013", EVE_SKIP, {"reason": "timed out <b>twice</b>"})
         repo.add_review_item(session, "020014", EVE_SKIP, {})
     page = client.get("/atlas").text
-    assert "KODIAK, AK — not scouted (timed out &lt;b&gt;twice&lt;/b&gt;)</div>" in page
+    assert "KODIAK, AK · not scouted (timed out &lt;b&gt;twice&lt;/b&gt;)</div>" in page
     assert "<b>twice</b>" not in page
-    assert "NOME, AK — not scouted</div>" in page
+    assert "NOME, AK · not scouted</div>" in page
 
 
 NOT_CHECKED = (
@@ -250,9 +250,9 @@ def test_a_hospital_without_a_sheet_has_a_page_that_says_it_is_not_checked_yet()
         repo.add_review_item(session, "020013", EVE_SKIP, {})
     listing = html.unescape(client.get("/atlas").text)
     for ccn, line in (
-        ("020012", "FAIRBANKS, AK — not scouted (the hospital's website blocks automated reading)"),
-        ("020013", "KODIAK, AK — not scouted"),
-        ("020014", "NOME, AK — none"),
+        ("020012", "FAIRBANKS, AK · not scouted (the hospital's website blocks automated reading)"),
+        ("020013", "KODIAK, AK · not scouted"),
+        ("020014", "NOME, AK · none"),
     ):
         page = client.get(f"/atlas/{ccn}")
         assert page.status_code == 200, ccn
@@ -261,7 +261,7 @@ def test_a_hospital_without_a_sheet_has_a_page_that_says_it_is_not_checked_yet()
         assert NOT_CHECKED in text
         assert f"/atlas/{ccn}.json" not in text  # no link to a JSON that is not there
         assert client.get(f"/atlas/{ccn}.json").status_code == 404
-    assert "KODIAK, AK — not scouted (" not in html.unescape(client.get("/atlas/020013").text)
+    assert "KODIAK, AK · not scouted (" not in html.unescape(client.get("/atlas/020013").text)
     # A published sheet and an unknown hospital answer as before.
     assert NOT_CHECKED not in html.unescape(client.get("/atlas/220031").text)
     assert client.get("/atlas/000000").status_code == 404
