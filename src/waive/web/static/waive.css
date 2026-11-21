@@ -35,6 +35,11 @@ input, select, textarea { font: inherit; width: 100%; min-height: 56px; padding:
 .muted { color: var(--muted); }
 .row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .row:last-child { border-bottom: 0; }
+/* Atlas sheet pages: long words and addresses wrap instead of widening the page, and on a phone each label sits
+   above its value. */
+.sheet { overflow-wrap: anywhere; }
+.sheet .row > * { min-width: 0; }
+@media (max-width: 600px) { .sheet .row { flex-direction: column; gap: 4px; } }
 a { color: var(--accent); }
 .visually-hidden { position: absolute; left: -9999px; }
 /* The hidden attribute must win over .btn and .card, which set display themselves. */
