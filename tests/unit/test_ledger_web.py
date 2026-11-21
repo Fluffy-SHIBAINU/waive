@@ -216,7 +216,7 @@ def test_the_block_in_the_known_state_has_three_cards_with_advice_and_sources():
     # Plain words only: no enum names, no Python values, and the sheet above is still there.
     for ugly in ("promises_more", "MetricStatus", "None", "True", "[", "]"):
         assert ugly not in block, ugly
-    assert "free_care_max_fpl" in page.text and "household income at or below 250%" in page.text
+    assert "Free care if income is up to" in page.text and "household income at or below 250%" in page.text
 
 
 def test_the_block_in_the_unknown_state_says_what_is_missing_and_gives_no_advice():
@@ -240,7 +240,7 @@ def test_a_hospital_without_ledger_rows_shows_no_block_and_no_json_key():
     page = client.get("/atlas/220035")
     assert page.status_code == 200
     assert "What to expect here" not in page.text and "Not enough data" not in page.text
-    assert "free_care_max_fpl" in page.text and "<h2>Sources</h2>" in page.text
+    assert "Free care if income is up to" in page.text and "<h2>Sources</h2>" in page.text
     data = client.get("/atlas/220035.json").json()
     assert data["version"] == 1 and data["ledger"] is None
 
