@@ -44,6 +44,23 @@ def test_atlas_pages_and_json():
     assert client.get("/atlas/000000").status_code == 404
 
 
+def test_a_url_value_shows_a_short_link_never_the_raw_address():
+    """Round 3 review: long raw URLs pushed atlas pages wider than a phone. A field holding an
+    address (the application form) shows its site's host name as the link text."""
+    client, engine = make_client()
+    form = "https://www.example.org/documents/content/financial-assistance-application-2026.pdf"
+    sheet = real_sheet()
+    cited = sheet.eligibility.free_care_max_fpl.model_copy(update={"value": form})
+    sheet = sheet.model_copy(update={"apply": sheet.apply.model_copy(update={"form_url": cited})})
+    with session_scope(engine) as session:
+        repo.upsert_hospital(session, REAL_HOSPITAL)
+        publish_sheet(session, sheet)
+    page = client.get("/atlas/220031").text
+    assert f'<a href="{form}">www.example.org</a>' in page
+    assert page.count(form) == 1  # only in the href, never as text
+    assert "Application form" in page
+
+
 def test_atlas_sheet_reads_in_plain_language():
     client, engine = make_client()
     seed(engine)
