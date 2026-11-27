@@ -6,6 +6,7 @@ and a band without the new fields reads, dumps and answers exactly as before."""
 import base64
 import json
 import re
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -221,6 +222,22 @@ def test_result_check_and_packet_say_the_limit():
     assert "Possible 60% discount" in packet and "off this bill" not in packet
     limit = "It does not reduce an insured patient's co-payments, deductibles or co-insurance."
     assert limit in packet
+
+
+def test_the_check_page_keeps_the_limit_beside_the_sent_step():
+    # PR #20's "I sent my application" step sits on the same check page as the result card.
+    client, _ = seeded(limited_sheet())
+    base = start(client)
+    client.post(f"{base}/type", data={"hospital_ccn": HOSPITAL["ccn"], "amount_due": "1850"})
+    client.post(f"{base}/household", data={"size": "1", "programs": "none"})
+    client.post(f"{base}/income", data={"amount": "3,990", "period": "month"})
+    client.post(f"{base}/approve")
+    sent_on = datetime.now(UTC).date()
+    saved = client.post(f"{base}/sent", data={"on": sent_on.isoformat(), "back": "review"})
+    check = saved.text
+    assert "You told us you sent your application to the hospital on" in check
+    assert "Possible 60% discount" in check and "off this bill" not in check
+    assert "does not reduce an insured patient&#39;s co-payments" in check
 
 
 # The case service and triage: an insurance payment on the bill, and no false hospital slip
