@@ -332,8 +332,16 @@ def diff_sheets(old: ProcedureSheet | None, new: ProcedureSheet) -> dict[str, di
 def publish_sheet(session: Session, sheet: ProcedureSheet) -> SheetRow | None:
     latest = repo.latest_sheet(session, sheet.hospital.ccn)
     previous = latest[0] if latest else None
-    diff = diff_sheets(previous, sheet)
+    hold = repo.open_hold(session, sheet.hospital.ccn)
+    # On hold, a published sheet is stored held (repo.add_sheet_version): diffed as such, an
+    # unchanged refresh adds no version.
+    stored = sheet
+    if hold is not None and sheet.status is SheetStatus.PUBLISHED:
+        stored = sheet.model_copy(update={"status": SheetStatus.HELD})
+    diff = diff_sheets(previous, stored)
     if previous is not None and not diff:
+        if hold is not None and stored is sheet and hold.blocked_version == previous.version:
+            hold.blocked_version = None  # the pipeline now holds the same sheet for its own reason
         return None
     version = 1 if previous is None else previous.version + 1
     return repo.add_sheet_version(session, sheet.model_copy(update={"version": version}), diff)

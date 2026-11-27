@@ -1,5 +1,7 @@
 """Command-line entry point: `uv run waive ...`."""
 
+import getpass
+import socket
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -24,6 +26,7 @@ from waive.atlas.eve_refetch import (
     run_refetch,
 )
 from waive.atlas.findings import load_findings, record_findings
+from waive.atlas.holds import hold, release
 from waive.atlas.metrics import atlas_metrics, national_report, write_national_report
 from waive.atlas.overlays import run_overlay
 from waive.atlas.pipeline import (
@@ -66,6 +69,7 @@ from waive.dbcopy import (
     STATE_LEFT_ALONE,
     STATE_REPLACED,
     DocumentConflict,
+    HospitalsOnHold,
     RowDiff,
     SchemaMismatch,
     StateCopyReport,
@@ -787,6 +791,61 @@ def atlas_refresh(
     console.print(f"Spend so far: {tavily_credits} Tavily credits, ${tf_usd:.4f} Token Factory")
 
 
+def _operator() -> str:
+    """Who ran a hold or release when --by is not given: the system user and host."""
+    try:
+        user = getpass.getuser()
+    except (KeyError, OSError):  # a container user with no passwd entry
+        user = "unknown"
+    return f"{user}@{socket.gethostname()}"
+
+
+# A list option's default is a module-level singleton (ruff B008): "--ccn", repeatable.
+HOLD_CCNS = typer.Option(..., "--ccn", help="Hospital CCN; repeat for several")
+
+
+@atlas_app.command("hold")
+def atlas_hold(
+    ccns: list[str] = HOLD_CCNS,
+    reason: str = typer.Option(..., "--reason", help="Why; stored with the hold, never shown"),
+    by: str | None = typer.Option(None, "--by", help="Who holds it (default: user@host)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print what would change; write nothing"),
+) -> None:
+    """Take hospitals' published sheets off every public page ("under review", no figures) until
+    `waive atlas release`. One transaction: an unknown CCN changes nothing."""
+    with session_scope(_engine(Settings())) as session:
+        try:
+            lines = hold(session, ccns, reason, by or _operator(), datetime.now(UTC))
+        except ValueError as error:
+            typer.echo(str(error))
+            raise typer.Exit(1) from error
+        for line in lines:
+            typer.echo(line)
+        if dry_run:
+            session.rollback()
+    typer.echo("Dry run: nothing was written." if dry_run else "Done.")
+
+
+@atlas_app.command("release")
+def atlas_release(
+    ccn: str = typer.Option(..., "--ccn", help="Hospital CCN"),
+    by: str | None = typer.Option(None, "--by", help="Who releases it (default: user@host)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print what would change; write nothing"),
+) -> None:
+    """End a hospital's hold. The sheet the hold took down (or one built while it lasted) is
+    published again; a sheet the pipeline holds for its own reasons stays held."""
+    with session_scope(_engine(Settings())) as session:
+        try:
+            line = release(session, ccn, by or _operator(), datetime.now(UTC))
+        except ValueError as error:
+            typer.echo(str(error))
+            raise typer.Exit(1) from error
+        typer.echo(line)
+        if dry_run:
+            session.rollback()
+    typer.echo("Dry run: nothing was written." if dry_run else "Done.")
+
+
 corpus_app = typer.Typer(no_args_is_help=True, help="Synthetic test data.")
 app.add_typer(corpus_app, name="corpus")
 
@@ -957,6 +1016,9 @@ def db_copy(
         )
     except TargetNotEmpty as error:
         typer.echo(f"Not copied: {error}. Run again with --replace to empty its copied tables.")
+        raise typer.Exit(code=1) from None
+    except HospitalsOnHold as error:
+        typer.echo(f"Not copied: {error}.")
         raise typer.Exit(code=1) from None
     except SQLAlchemyError as error:
         typer.echo(f"Copy failed and no rows were written: {redact(str(error), to)}")
@@ -1136,7 +1198,9 @@ def _print_state_copy(report: StateCopyReport) -> None:
         typer.echo("  A real run refuses these; --allow-target-only-sheets replaces them.")
     if report.hospitals_skipped:
         reasons = {site.ccn: site.reason for site in report.websites_kept}
-        named = ", ".join(f"{ccn} ({reasons[ccn]})" for ccn in report.hospitals_skipped)
+        named = ", ".join(
+            f"{ccn} ({reasons.get(ccn, 'on hold there')})" for ccn in report.hospitals_skipped
+        )
         typer.echo(
             f"Skipped hospitals ({len(report.hospitals_skipped)}): {named}; none of their rows "
             "are written"
