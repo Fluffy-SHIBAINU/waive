@@ -23,6 +23,12 @@ from waive.cases.service import (
     start_case,
     view,
 )
+from waive.cases.submission import (
+    SentDateError,
+    load_submission,
+    record_submission,
+    remove_submission,
+)
 from waive.db import HospitalRow, session_scope
 from waive.learning.gaps import pending_gap_ask
 from waive.learning.outcomes import (
@@ -36,6 +42,7 @@ from waive.learning.triage import record_outcome, triage_for
 from waive.web.deps import deps_of, render
 from waive.web.limits import client_key
 from waive.web.routes_senior import (
+    Step,
     flow_links,
     long_date,
     opened,
@@ -131,27 +138,33 @@ def start_from_link(
     return _start(request, state, ccn=chosen, source=CCN_LINK if source == CCN_LINK else None)
 
 
+def _review_page(case: Step, fix: bool = False, **extra) -> HTMLResponse:
+    shown = case.view()
+    found = repo.published_sheet(case.ctx.session, shown.ccn) if shown.ccn else None
+    sheet = found[0] if found else None
+    sources = {source.id: source for source in sheet.sources} if sheet else {}
+    return case.page(
+        "caregiver_review.html",
+        shown,
+        sheet=sheet,
+        sources=sources,
+        fix=fix,
+        ask=pending_gap_ask(case.ctx, case.case_id),
+        outcome=load_outcome(case.ctx, case.case_id),
+        check_in=pending_check_in(case.ctx, case.case_id),
+        triage_note=triage_for(case.ctx, case.case_id),
+        keep=case.keep("review"),
+        sent=load_submission(case.ctx, case.case_id),
+        **extra,
+    )
+
+
 @router.get("/c/{token}", response_class=HTMLResponse)
 def caregiver_review(request: Request, token: str, fix: str = "") -> HTMLResponse:
     """The "Check your details" page: the step after the result, and what the full link itself
     opens. `fix` opens the correction form (the read-back's "No, fix it" lands here)."""
     with opened(request, token) as case:
-        shown = case.view()
-        found = repo.published_sheet(case.ctx.session, shown.ccn) if shown.ccn else None
-        sheet = found[0] if found else None
-        sources = {source.id: source for source in sheet.sources} if sheet else {}
-        return case.page(
-            "caregiver_review.html",
-            shown,
-            sheet=sheet,
-            sources=sources,
-            fix=bool(fix),
-            ask=pending_gap_ask(case.ctx, case.case_id),
-            outcome=load_outcome(case.ctx, case.case_id),
-            check_in=pending_check_in(case.ctx, case.case_id),
-            triage_note=triage_for(case.ctx, case.case_id),
-            keep=case.keep("review"),
-        )
+        return _review_page(case, fix=bool(fix))
 
 
 @router.post("/c/{token}/correct")
@@ -203,19 +216,51 @@ def caregiver_approve(request: Request, token: str):
         return case.to("form")
 
 
+def _form_page(case: Step, **extra):
+    shown = case.view()
+    if shown.status != "approved" or shown.result is None:
+        return case.to("review")
+    sheet = _packet_sheet(case.ctx.session, shown)
+    if sheet is None and shown.next_step != "cost_sharing":
+        return case.to("review")
+    # An ambulance bill has no letter from Waive: the page points to SHIP.
+    packet = None if shown.next_step == "ship" else packet_data(shown, sheet, case.ctx.today)
+    sent = load_submission(case.ctx, case.case_id)
+    return case.page("case_form.html", shown, packet=packet, sent=sent, **extra)
+
+
 @router.get("/c/{token}/form", response_class=HTMLResponse)
 def case_form(request: Request, token: str):
     """The "Your form and reminders" page: the packet, the calendar file, where to send it."""
     with opened(request, token) as case:
+        return _form_page(case)
+
+
+@router.post("/c/{token}/sent")
+def caregiver_sent(request: Request, token: str, on: str = Form(""), back: str = Form("form")):
+    """The optional "I sent my application to the hospital on [date]" step, on the form page and
+    the check page. Only the full link has it, and only once an FAP application is prepared.
+    Saving again changes the date; a refused date shows its reason on the same page and saves
+    nothing. Always basis "reported": nothing on the form chooses the basis."""
+    landing = "review" if back == "review" else "form"
+    with opened(request, token) as case:
         shown = case.view()
-        if shown.status != "approved" or shown.result is None:
+        if shown.status != "approved" or shown.result is None or shown.next_step != "fap":
             return case.to("review")
-        sheet = _packet_sheet(case.ctx.session, shown)
-        if sheet is None and shown.next_step != "cost_sharing":
-            return case.to("review")
-        # An ambulance bill has no letter from Waive: the page points to SHIP.
-        packet = None if shown.next_step == "ship" else packet_data(shown, sheet, case.ctx.today)
-        return case.page("case_form.html", shown, packet=packet)
+        try:
+            record_submission(case.ctx, case.case_id, on)
+        except SentDateError as error:
+            page = _review_page if landing == "review" else _form_page
+            return page(case, sent_problem=str(error), sent_typed=on[:10])
+        return case.to(landing, "#sent")
+
+
+@router.post("/c/{token}/sent/remove")
+def caregiver_unsent(request: Request, token: str, back: str = Form("form")):
+    """ "Remove this date": the case, its check-ins and its reminders are as before it was saved."""
+    with opened(request, token) as case:
+        remove_submission(case.ctx, case.case_id)
+        return case.to("review" if back == "review" else "form", "#sent")
 
 
 def _packet_sheet(session, shown: CaseView):
@@ -297,8 +342,15 @@ def caregiver_reminders(request: Request, token: str) -> Response:
         ctx = deps.context(session)
         row = authorize(ctx, token, "caregiver")
         shown = view(ctx, row.id)
+        # The 14/30/45-day events count from the day it was sent when the person told us, else
+        # from this download; the deadline events never move (they count from the bill).
+        sent = load_submission(ctx, row.id)
         ics = build_ics(
-            reminder_events(ctx.today, shown.deadlines, shown.hospital_name or "the hospital")
+            reminder_events(
+                sent.on if sent else ctx.today,
+                shown.deadlines,
+                shown.hospital_name or "the hospital",
+            )
         )
     return Response(
         ics,

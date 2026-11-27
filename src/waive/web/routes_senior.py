@@ -34,6 +34,7 @@ from waive.cases.service import (
     type_bill,
     view,
 )
+from waive.cases.submission import load_submission
 from waive.cases.vault import Scope
 from waive.db import session_scope
 from waive.learning.gaps import answer_gap_ask, pending_gap_ask
@@ -75,6 +76,8 @@ def flow_links(token: str, *, full: bool) -> dict[str, str]:
             reminders=f"{base}/reminders.ics",
             outcome=f"{base}/outcome",
             check_in=f"{base}/check-in",
+            sent=f"{base}/sent",
+            unsent=f"{base}/sent/remove",
             relink=f"{base}/relink",
             save=f"{base}/save",
         )
@@ -501,6 +504,8 @@ def senior_result(request: Request, token: str) -> HTMLResponse:
             shown,
             ask=pending_gap_ask(case.ctx, case.case_id),
             keep=case.keep("result"),
+            # A reported sent date ends the "send it" line; only the full link's branch has it.
+            sent=load_submission(case.ctx, case.case_id) if case.flow.full else None,
         )
 
 
