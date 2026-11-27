@@ -8,7 +8,9 @@ refresh rebuilds the whole sheet, and publish_sheet writes no version for a quot
 (publish.diff_sheets compares values). A corrections file, shipped in the package
 (atlas/data/corrections-<name>.json) so the file reviewed is the one the server runs, names per
 hospital the field, its value as it stands, the quote it replaces (`was`) and the new quote, and
-the policy body the new quote is from:
+the policy body the new quote is from. With `was` null the correction fills a field that is empty
+(Baystate's 151-300% band, docs/runbooks/atlas-baystate-tiers.md), under the same checks, and the
+sheet must still validate as a whole:
 - `stored_id`: a document the hospital already has, used as stored, so the next refresh finds it
   unchanged (a refresh reads a PDF on the hospital's own site through Tavily, and a downloaded
   copy would never hash the same: refresh.fetch_texts);
@@ -36,11 +38,13 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
 from waive.atlas import repo
 from waive.atlas.findings import FIELD_PATHS, quote_key
 from waive.atlas.pipeline import Recheck, recheck_sheets
+from waive.atlas.publish import diff_sheets
 from waive.atlas.schema import Cited, ProcedureSheet, SheetStatus, SourceDoc, SourceKind
 from waive.atlas.scout import MAX_CHARS, source_id_for
 from waive.atlas.verify import quote_found, trim_quotes
@@ -80,7 +84,7 @@ class Correction:
     hospital: str  # the registry's name, a check on the CCN
     field: str
     value: Any  # as the sheet's JSON holds it ("150")
-    was: str
+    was: str | None  # None: the field is empty and the correction fills it
     quote: str
     source: SourceSpec
 
@@ -141,6 +145,25 @@ def _cited(sheet: ProcedureSheet, path: str) -> Cited[Any] | None:
 
 def _json_value(cited: Cited[Any]) -> Any:
     return cited.model_dump(mode="json")["value"]
+
+
+def _as_cited(
+    sheet: ProcedureSheet, correction: Correction, source_id: str, today: date
+) -> Cited[Any]:
+    """The correction's value, quote and source as the field's own type: the file's "150" and
+    150 are the same value, and a malformed one raises ValidationError."""
+    section, name = correction.field.split(".")
+    annotation = type(getattr(sheet, section)).model_fields[name].annotation
+    found = TypeAdapter(annotation).validate_python(
+        {
+            "value": correction.value,
+            "quote": correction.quote,
+            "source_id": source_id,
+            "checked_on": today,
+        }
+    )
+    assert isinstance(found, Cited)
+    return found
 
 
 @dataclass
@@ -243,43 +266,73 @@ def _correct_field(
 ) -> ProcedureSheet:
     """`sheet` with the correction made, one line each for before, after and the source in `out`
     (a refusal is a line containing REFUSED) and what changed in `diff`."""
-    out.append(f"  {correction.field}: {correction.value} (value unchanged)")
+    fill = correction.was is None
+    shown = json.dumps(correction.value, ensure_ascii=False)
+    out.append(
+        f"  {correction.field}: {shown} (fills an empty field)"
+        if fill
+        else f"  {correction.field}: {correction.value} (value unchanged)"
+    )
     cited = _cited(sheet, correction.field)
     problems: list[str] = []
     notes: list[str] = []
     source = None
-    if cited is None or _json_value(cited) != correction.value:
-        problems.append(f"the field holds {'nothing' if cited is None else _json_value(cited)}")
-    elif quote_key(cited.quote or "") not in {
-        quote_key(correction.was),
-        quote_key(correction.quote),
-    }:
-        problems.append(f'its quote is no longer the one the check found: "{cited.quote}"')
+    try:
+        wanted = _as_cited(sheet, correction, "check", run.today).value
+    except ValidationError as error:
+        problems.append(f"the file's value is not a valid {correction.field}: {error}")
     else:
-        source = _source(run, hospital, correction.source, problems, notes)
+        # A fill finds the field empty, or (a rerun) holding this value under this quote.
+        quotes = {quote_key(correction.was or correction.quote), quote_key(correction.quote)}
+        if cited is None and not fill:
+            problems.append("the field holds nothing")
+        elif cited is not None and cited.value != wanted:
+            held = _json_value(cited)
+            problems.append(
+                f"the field is no longer empty: it holds {held}"
+                if fill
+                else f"the field holds {held}"
+            )
+        elif cited is not None and quote_key(cited.quote or "") not in quotes:
+            problems.append(f'its quote is no longer the one the check found: "{cited.quote}"')
+        else:
+            source = _source(run, hospital, correction.source, problems, notes)
     if source is not None and not quote_found(correction.quote, source[1]):
         problems.append(f"the new quote is not in {source[0].id} word for word")
-    if problems or source is None or cited is None:
+    if problems or source is None or (cited is None and not fill):
         out.extend(f"    {REFUSED}: {problem}" for problem in problems)
         return sheet
     doc, text = source
-    new = cited.model_copy(
-        update={"quote": correction.quote, "source_id": doc.id, "checked_on": run.today}
-    )
-    if (cited.quote, cited.source_id) == (new.quote, new.source_id):
-        new = cited  # a rerun: already corrected
-    out.append(f'    before: "{cited.quote}" [{cited.source_id}]')
+    if cited is None:
+        new = _as_cited(sheet, correction, doc.id, run.today)
+    else:
+        new = cited.model_copy(
+            update={"quote": correction.quote, "source_id": doc.id, "checked_on": run.today}
+        )
+        if (cited.quote, cited.source_id) == (new.quote, new.source_id):
+            new = cited  # a rerun: already corrected
+    if cited is None:
+        out.append("    before: empty")
+    else:
+        out.append(f'    before: "{cited.quote}" [{cited.source_id}]')
     out.append(f'    after:  "{new.quote}" [{doc.id}]')
     out.extend(f"    {note}" for note in notes)
     updated = _with_field(sheet, correction.field, new, doc)
+    try:
+        # model_copy skips the validators: a filled table must still be ascending and apart.
+        ProcedureSheet.model_validate(updated.model_dump(mode="json"))
+    except ValidationError as error:
+        out.append(f"    {REFUSED}: the sheet would not be valid: {error}")
+        return sheet
     grounded = _cited(trim_quotes(updated, {doc.id: text}), correction.field)
     if grounded is None or grounded.quote != correction.quote:
         out.append(f"    {REFUSED}: `recheck --withdraw` would rewrite the new quote")
         return sheet
+    diff.update(diff_sheets(sheet, updated))  # the value, when the correction fills the field
     for key in ("quote", "source_id"):
-        if getattr(cited, key) != getattr(new, key):
+        if getattr(cited, key, None) != getattr(new, key):  # cited is None for a fill
             diff[f"{correction.field}.{key}"] = {
-                "old": getattr(cited, key),
+                "old": getattr(cited, key, None),
                 "new": getattr(new, key),
             }
     old_doc = next((source for source in sheet.sources if source.id == doc.id), None)

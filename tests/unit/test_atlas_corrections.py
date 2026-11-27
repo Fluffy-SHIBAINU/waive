@@ -22,11 +22,13 @@ from waive.atlas.holds import hold
 from waive.atlas.schema import (
     Cited,
     Contacts,
+    DiscountTier,
     Eligibility,
     ProcedureSheet,
     SheetStatus,
     SourceDoc,
     SourceKind,
+    TierScope,
 )
 from waive.atlas.scout import source_id_for
 from waive.cli import app
@@ -383,3 +385,92 @@ def test_the_massachusetts_file_corrects_ten_free_care_quotes_and_nothing_else()
     assert sources["baystate-policy"].effective_date == date(2026, 1, 1)
     assert sources["needham-policy"].effective_date is None  # it prints only "Revised April 2024"
     assert {c.quote for c in corrections if c.source.key == "baystate-policy"} == {EXHIBIT_ROW}
+
+
+# Filling a field that is empty today (`was` null): Baystate's 151-300% band.
+
+TIER_ROW = "151%-300% Real General Hospital 59%**"
+TIER_TEXT = NEW_TEXT + f"{TIER_ROW}\n"
+TIER_ID = source_id_for("fap", sha(TIER_TEXT))
+BAND = {
+    "min_fpl_exclusive": "150",
+    "max_fpl_inclusive": "300",
+    "discount_percent": 59,
+    "applies_to": "gross_charges",
+}
+
+
+def fill_json(tmp_path, **entry):
+    return corrections_json(
+        tmp_path,
+        source={"sha256": sha(TIER_TEXT)},
+        **{"field": "eligibility.discount_tiers", "value": [BAND], "was": None, "quote": TIER_ROW}
+        | entry,
+    )
+
+
+def test_a_correction_fills_an_empty_field_and_a_rerun_changes_nothing(engine, tmp_path):
+    lines = correct(engine, fill_json(tmp_path), Downloads(TIER_TEXT))
+    assert lines[:4] == [
+        "220031 REAL GENERAL HOSPITAL: version 1 published -> version 2 published",
+        f"  eligibility.discount_tiers: {json.dumps([BAND])} (fills an empty field)",
+        "    before: empty",
+        f'    after:  "{TIER_ROW}" [{TIER_ID}]',
+    ]
+    sheet, row = newest(engine)
+    tiers = sheet.eligibility.discount_tiers
+    assert (tiers.quote, tiers.source_id, tiers.checked_on) == (TIER_ROW, TIER_ID, TODAY)
+    [band] = tiers.value
+    assert (band.discount_percent, band.applies_to.value) == (59, "gross_charges")
+    assert row.diff["eligibility.discount_tiers"] == {"old": None, "new": [BAND]}
+    assert row.diff["eligibility.discount_tiers.quote"] == {"old": None, "new": TIER_ROW}
+    assert sheet.eligibility.free_care_max_fpl.quote == HSN  # the other fields are untouched
+
+    again = correct(engine, fill_json(tmp_path), Downloads(None))
+    assert again[0] == "220031 REAL GENERAL HOSPITAL: version 2 published, unchanged"
+
+
+@pytest.mark.parametrize(
+    ("entry", "refusal"),
+    [
+        ({"quote": "151%-300% Real General Hospital 58%**"}, "not in fap-"),
+        ({"value": [{**BAND, "discount_percent": 150}]}, "not a valid eligibility.discount_tiers"),
+        (
+            {"value": [BAND, {**BAND, "min_fpl_exclusive": "250", "max_fpl_inclusive": "400"}]},
+            "the sheet would not be valid",
+        ),
+    ],
+    ids=["quote-not-in-source", "bad-value", "overlapping-bands"],
+)
+def test_a_fill_that_does_not_hold_up_is_refused(engine, tmp_path, entry, refusal):
+    with pytest.raises(CorrectionRefused) as refused:
+        correct(engine, fill_json(tmp_path, **entry), Downloads(TIER_TEXT))
+    assert any("REFUSED" in line and refusal in line for line in refused.value.lines)
+    assert newest(engine)[0].version == 1
+
+
+def test_a_fill_never_overwrites_a_value_someone_else_put_there(engine, tmp_path):
+    correct(engine, fill_json(tmp_path), Downloads(TIER_TEXT))
+    other = [{**BAND, "discount_percent": 60}]
+    with pytest.raises(CorrectionRefused, match="the field is no longer empty"):
+        correct(engine, fill_json(tmp_path, value=other), Downloads(None))
+
+
+def test_the_baystate_tier_file_fills_four_bands_on_full_charges_only():
+    corrections = load_corrections(corrections_file("ma-baystate-tiers"))
+    assert [c.ccn for c in corrections] == ["220077", "220016", "220065", "220030"]
+    assert "220066" not in {c.ccn for c in corrections}  # Mercy waits for a rebuild
+    assert {(c.field, c.was) for c in corrections} == {("eligibility.discount_tiers", None)}
+    percents = []
+    for correction in corrections:
+        [band] = Cited[list[DiscountTier]](
+            value=correction.value, quote=correction.quote, source_id="x", checked_on=TODAY
+        ).value
+        assert (band.min_fpl_exclusive, band.max_fpl_inclusive) == (150, 300)
+        assert band.applies_to is TierScope.GROSS_CHARGES and band.condition is None
+        percents.append(band.discount_percent)
+        assert correction.quote.startswith("151%-300% Baystate Medical Center 59%**")
+    assert percents == [59, 64, 64, 60]
+    [source] = {c.source for c in corrections}
+    assert source.sha256 == "bab34c10da4de8cf7607f55c6794eba8d59f107c2bc1e94cff5f40d7006f1192"
+    assert source.effective_date == date(2026, 1, 1)

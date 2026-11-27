@@ -104,9 +104,17 @@ def atlas_json(request: Request, ccn: str) -> JSONResponse:
     with session_scope(deps.engine) as session:
         found = repo.published_sheet(session, ccn)
         if found is not None:
-            return JSONResponse(
-                {**found[0].model_dump(mode="json"), "ledger": ledger_json(session, ccn)}
-            )
+            body = found[0].model_dump(mode="json")
+            tiers = found[0].eligibility.discount_tiers
+            # Each band's limit in plain words beside its code; never stored (corrections compare
+            # the stored value).
+            if tiers is not None:
+                for tier, dumped in zip(
+                    tiers.value, body["eligibility"]["discount_tiers"]["value"], strict=True
+                ):
+                    if tier.limit:
+                        dumped["limit"] = tier.limit
+            return JSONResponse({**body, "ledger": ledger_json(session, ccn)})
         hospital = repo.get_hospital(session, ccn)
         if hospital is None or repo.latest_sheet(session, ccn) is None:
             raise KeyError(ccn)

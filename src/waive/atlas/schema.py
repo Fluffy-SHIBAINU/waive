@@ -7,7 +7,14 @@ from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from typing import Any, Generic, Literal, TypeVar
 
-from pydantic import BaseModel, Field, field_serializer, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    field_serializer,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 T = TypeVar("T")
 
@@ -73,12 +80,48 @@ class Cited(BaseModel, Generic[T]):
         return self
 
 
+class TierScope(StrEnum):
+    # Baystate's Exhibit 1: the percentage comes off gross charges, and 0% off an insured
+    # patient's co-payments, deductibles and co-insurance.
+    GROSS_CHARGES = "gross_charges"
+
+
+GROSS_CHARGES_LIMIT = (
+    "This discount applies to the hospital's full charges. It does not reduce an insured "
+    "patient's co-payments, deductibles or co-insurance."
+)
+
+
 class DiscountTier(BaseModel):
     min_fpl_exclusive: Decimal = Field(ge=0)
     max_fpl_inclusive: Decimal = Field(gt=0)
     # A decimal, as policies write it: an integer truncated Lowell General's 63.28% and Berkshire's
     # 46.07% (220063, 220046), and the verifier then found neither number in its quote (7.15b).
     discount_percent: Decimal = Field(ge=1, le=99, max_digits=5, decimal_places=2)
+    # What the percentage comes off; None, as on every sheet before this field: the whole bill.
+    applies_to: TierScope | None = None
+    # A test the band adds, in plain words ("medical expenses exceed 30% of income", MGB).
+    condition: str | None = Field(default=None, min_length=3, max_length=200)
+
+    @property
+    def limit(self) -> str | None:
+        """The band's limits as plain sentences, None for a band on the whole bill."""
+        parts = []
+        if self.applies_to is TierScope.GROSS_CHARGES:
+            parts.append(GROSS_CHARGES_LIMIT)
+        if self.condition:
+            parts.append(f"The policy gives this discount only if {self.condition}.")
+        return " ".join(parts) or None
+
+    @model_serializer(mode="wrap")
+    def _old_shape_when_unlimited(self, handler: Any) -> Any:
+        """A band without the new fields dumps as it did before them, so stored sheets, exports
+        and diffs of every older sheet stay byte for byte the same."""
+        data = handler(self)
+        for name in ("applies_to", "condition"):
+            if data.get(name) is None:
+                data.pop(name, None)
+        return data
 
     @field_validator("discount_percent", mode="before")
     @classmethod

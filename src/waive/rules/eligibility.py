@@ -5,10 +5,15 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
-from waive.atlas.schema import Cited, ProcedureSheet
+from waive.atlas.schema import Cited, ProcedureSheet, TierScope
 from waive.rules.fpl import fpl_percent
 
 ASSET_WARNING = "This hospital also looks at savings and other assets."
+# The bill shows an insurance payment and the band comes off full charges only (TierScope).
+INSURED_WARNING = (
+    "The bill shows a payment from insurance, so what is left is likely co-payments, "
+    "deductibles or co-insurance, which this discount does not reduce."
+)
 
 
 class Tier(StrEnum):
@@ -31,6 +36,9 @@ class Household:
     annual_income: Decimal | None
     state: str
     programs: tuple[str, ...] = ()
+    # Waive asks no insurance question: True when the bill shows an insurance payment, False only
+    # when known uninsured, None when it cannot tell.
+    insured: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +57,9 @@ class EligibilityResult:
     reasons: tuple[Reason, ...] = ()
     missing: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
+    # The matched band's limits in plain words (DiscountTier.limit): the discount may not reduce
+    # what this person owes, so no message may promise that it does.
+    limit: str | None = None
 
 
 def _reason(text: str, path: str, cited: Cited[Any]) -> Reason:
@@ -153,12 +164,19 @@ def evaluate_eligibility(sheet: ProcedureSheet, household: Household) -> Eligibi
                     f"{tier.discount_percent}% discount between {tier.min_fpl_exclusive:.0f}% "
                     f"and {tier.max_fpl_inclusive:.0f}%."
                 )
+                if tier.limit:
+                    text = f"{text} {tier.limit}"
+                # Never a denial on a photo-read payment: the policy still discounts any part
+                # of the bill at full charges, so the answer stays a discount with the limit said.
+                if tier.applies_to is TierScope.GROSS_CHARGES and household.insured:
+                    warnings = (*warnings, INSURED_WARNING)
                 return EligibilityResult(
                     Tier.DISCOUNT,
                     percent,
                     tier.discount_percent,
                     (_reason(text, "eligibility.discount_tiers", tiers),),
                     warnings=warnings,
+                    limit=tier.limit,
                 )
 
     if free_limit is not None and percent <= free_limit.value:

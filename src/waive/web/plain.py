@@ -102,7 +102,8 @@ def _plain(value: Any, field: str) -> str:
         low, high = _number(value.min_fpl_exclusive), _number(value.max_fpl_inclusive)
         # A band starting at zero income is "Up to 400%", not "Above 0% up to 400%".
         band = f"Up to {high}%" if value.min_fpl_exclusive == 0 else f"Above {low}% up to {high}%"
-        return f"{band} of FPL: {value.discount_percent}% discount"
+        line = f"{band} of FPL: {value.discount_percent}% discount"
+        return f"{line}. {value.limit}" if value.limit else line
     if isinstance(value, StateProgram):
         return f"{value.name}: {value.how_to_apply}" if value.how_to_apply.strip() else value.name
     if isinstance(value, SubmitMethod):
