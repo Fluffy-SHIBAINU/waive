@@ -56,6 +56,8 @@ Fetch = Callable[[str, str | None], str | None]
 POLICY_BODY = "policy body"  # the only kind of source a correction quotes (the scout's "fap")
 REFUSED = "REFUSED"
 ENTRY_KEYS = ("ccn", "hospital", "field", "value", "was", "quote", "source")
+# Who stands behind a corrected version where new versions wait for a person's check.
+CHECKED_BY = "a corrections file checked against the policy body"
 
 
 class CorrectionRefused(ValueError):
@@ -410,7 +412,9 @@ def apply_corrections(
             continue
         corrected = _correct_hospital(run, hospital, group, lines)
         if corrected is not None:
-            repo.add_sheet_version(session, *corrected)
+            # A person checked the new quote against the policy body (the file under review), and
+            # the value stays: no person's check waits for it (repo.needs_person_check).
+            repo.add_sheet_version(session, *corrected, checked_by=CHECKED_BY)
             written[ccn] = {correction.field for correction in group}
     after = {entry.ccn: entry for state in states for entry in recheck_sheets(session, state)}
     for ccn, fields in written.items():

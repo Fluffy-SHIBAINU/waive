@@ -119,11 +119,23 @@ class BuildResult:
 
 def _settle(session: Session, result: BuildResult, status: SheetStatus) -> None:
     """The outcome as stored: a hospital on hold (`waive atlas hold`) has a published sheet stored
-    held (repo.add_sheet_version), and the note says why."""
+    held (repo.add_sheet_version), and so does one whose state needs a person's check
+    (WAIVE_REVIEW_REQUIRED_STATES); the note says why."""
     on_hold = status is SheetStatus.PUBLISHED and repo.open_hold(session, result.ccn) is not None
+    waiting = (
+        status is SheetStatus.PUBLISHED
+        and not on_hold
+        and repo.awaiting_check(session, result.ccn) is not None
+    )
     if on_hold:
         result.notes.append("on hold: stored held; `waive atlas release` publishes it")
-    result.outcome = "published" if status is SheetStatus.PUBLISHED and not on_hold else "held"
+    if waiting:
+        result.notes.append(
+            "stored held for a person's check: compare it with the policy text, then "
+            f"`waive atlas approve --ccn {result.ccn} --by <name>` publishes it"
+        )
+    published = status is SheetStatus.PUBLISHED and not on_hold and not waiting
+    result.outcome = "published" if published else "held"
 
 
 def carry_over_state_programs(
