@@ -299,6 +299,11 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
+- 2026-11-27 — **Massachusetts out of the scheduler; five more hospitals held** (owner's approval relayed 2026-11-27). No new image.
+  - **Scheduler:** `WAIVE_SCHEDULER_STATES` in `/opt/waive/.env` changed from `CA,NY,TX,FL,PA,IL,OH,MA,NJ` to `CA,NY,TX,FL,PA,IL,OH,NJ`, then `docker compose up -d app` (image unchanged, `waive:22e23f2`).
+  - **Holds:** `waive atlas hold` run for 220077, 220016, 220065, 220030 and 220008: published versions 6, 6, 4, 7 and 5 taken down.
+  - **Live checks:** the five atlas pages show the recheck notice and no percentage; /stats published 1,454 → 1,449; Massachusetts 18 published.
+
 - 2026-11-27 — **Massachusetts quote corrections deployed** (owner's approval relayed 2026-11-27). Branch `Fluffy-SHIBAINU/atlas-quote-fixes` (22e23f2) merged into main as PR #18 (eb36577): `waive atlas correct` replaces the quote and source under a published value, the value unchanged, from a corrections file shipped in the image, and the atlas page shows a source's effective date beside it (`docs/runbooks/atlas-quote-corrections-2026-11-27.md`).
   - **Image:** `waive:22e23f2`, built on the VM as before. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed. Rollback: set it back to `waive:4e2ecb2` and `docker compose up -d app`.
   - **Corrections:** `waive atlas correct ma-2026-11-27` ran after a dry run that matched the PR report. All ten hospitals got one new published version: 220077 v6, 220016 v6, 220065 v4, 220030 v7, 220071 v7, 220119 v9, 220075 v5, 220101 v10, 220035 v7, 220083 v8.

@@ -100,6 +100,11 @@ class Settings(BaseSettings):
     scheduler_interval_minutes: int = 30
     # Comma-separated states the scheduler may touch; empty means every seeded state (gate U7.1).
     scheduler_states: str = "MA"
+    # Comma-separated states whose sheets a person compares with the policy text before they are
+    # published (docs/runbooks/atlas-guard-2026-11-27.md). A new version a machine path would
+    # publish there (a build, refresh, rebuild, import, the console) is stored held with an open
+    # `person_check` item until `waive atlas approve --ccn ... --by ...`. Empty: no state.
+    review_required_states: str = ""
     scout_daily_credits: int = 50
     # Tavily Extract depth for the first pass over every hospital page (task 7.10). "advanced"
     # renders pages more fully at two credits per five URLs instead of one; about nine

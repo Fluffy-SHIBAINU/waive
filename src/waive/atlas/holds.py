@@ -6,6 +6,11 @@ the newest version (the atlas page, its JSON, the list and its counts, /start, c
 packet, the exports) finds no published sheet. Nothing is deleted. While the hold lasts,
 repo.add_sheet_version stores any published version held, whichever path writes it. Release is
 the only way back: it publishes the version the hold blocked, when that is still the newest.
+
+In a state whose new versions wait for a person's check (WAIVE_REVIEW_REQUIRED_STATES), release
+ends the hold and publishes nothing: the version it would publish waits, like any machine-built
+one, for `approve_sheet` (`waive atlas approve`), which records who compared it with the policy
+text and when.
 """
 
 from collections.abc import Sequence
@@ -14,6 +19,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from waive.atlas import repo
+from waive.atlas.findings import stored_findings
 from waive.atlas.publish import diff_sheets, publish_sheet
 from waive.atlas.schema import ProcedureSheet, SheetStatus
 from waive.db import AtlasHoldRow, HospitalRow
@@ -106,14 +112,27 @@ def release(session: Session, ccn: str, by: str, now: datetime) -> str:
     if latest is None:
         return f"{label}: released; it has no sheet, nothing published"
     sheet = latest[0]
-    if blocked != sheet.version:
+
+    def waits() -> str | None:
+        """In a review-required state release is not a person's check of the sheet (repo.py)."""
+        if (waiting := repo.awaiting_check(session, ccn)) is None:
+            return None
         return (
+            f"{label}: released; nothing published: {hospital.state} sheets wait for a person's "
+            f"check; after comparing version {waiting.detail['version']} with the policy text: "
+            f"waive atlas approve --ccn {ccn} --by <name>"
+        )
+
+    if blocked != sheet.version:
+        return waits() or (
             f"{label}: released; nothing published: version {sheet.version} is "
             f"{sheet.status.value} by the pipeline, an admin decides"
         )
     before = _last_published(session, ccn)
     restored = sheet.model_copy(update={"status": SheetStatus.PUBLISHED})
     written = publish_sheet(session, restored)
+    if line := waits():
+        return line
     version = written.version if written is not None else sheet.version
     if before is not None and not diff_sheets(before, restored):
         origin = f"the sheet published before the hold (version {before.version})"
@@ -122,4 +141,53 @@ def release(session: Session, ccn: str, by: str, now: datetime) -> str:
     return (
         f"{label}: released; version {version} published: {origin}; "
         f"goes live: {income_rule(restored)}; before the hold: {income_rule(before)}"
+    )
+
+
+def approve_sheet(session: Session, ccn: str, by: str, now: datetime) -> str:
+    """Publish the version a person compared with the hospital's policy text, in a state where
+    new versions wait for that (WAIVE_REVIEW_REQUIRED_STATES, repo.needs_person_check). Only the
+    version its open `person_check` item names is published, and only while it is the newest: a
+    version the pipeline held for a reason of its own is never published here. The item records
+    who checked it and when. `by` is the person's name; nothing in the pipeline calls this
+    (`waive atlas approve` does, and requires --by)."""
+    if not by.strip():
+        raise ValueError("approve needs the name of the person who compared the sheet (--by)")
+    [hospital] = _known(session, [ccn])
+    label = f"{hospital.ccn} {hospital.name}"
+    if (current := repo.open_hold(session, ccn)) is not None:
+        raise ValueError(
+            f"{label}: on hold since {current.held_at:%Y-%m-%d}; `waive atlas release` first"
+        )
+    item = repo.awaiting_check(session, ccn)
+    latest = repo.latest_sheet(session, ccn)
+    if item is None or latest is None:
+        return f"{label}: no version waits for a person's check; unchanged"
+    sheet = latest[0]
+    # A person's check is of the text, not of the audits: a version that still quotes the words
+    # an audit upheld as wrong (findings.py) is never published here. Released after a hold, the
+    # held copy of 220074, 220066 or 221302 would be one.
+    upheld = stored_findings(session, ccn)
+    rejected = [
+        path
+        for path, cited in sheet.field_paths()
+        if (finding := upheld.get(path)) is not None and finding.matches(cited.quote or "")
+    ]
+    if rejected:
+        raise ValueError(
+            f"{label}: version {sheet.version} quotes words an audit upheld as wrong "
+            f"({', '.join(rejected)}); rebuild or correct it first; nothing published"
+        )
+    before = _last_published(session, ccn)
+    item.detail = {**item.detail, "checked_by": by.strip(), "checked_at": now.isoformat()}
+    item.status = "resolved"
+    session.flush()
+    restored = sheet.model_copy(update={"status": SheetStatus.PUBLISHED})
+    written = publish_sheet(session, restored, checked_by=by.strip())
+    if written is None:  # cannot happen: the status changes, so the diff is never empty
+        raise RuntimeError(f"{ccn}: the approved version was not written")
+    item.detail = {**item.detail, "published_version": written.version}
+    return (
+        f"{label}: version {sheet.version} checked by {by.strip()}; version {written.version} "
+        f"published; goes live: {income_rule(restored)}; before: {income_rule(before)}"
     )

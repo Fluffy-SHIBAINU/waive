@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from waive.atlas import repo
-from waive.atlas.discover import domain_unconfirmed
+from waive.atlas.discover import domain_unconfirmed, website_page
 from waive.atlas.schema import SheetStatus
 from waive.atlas.skiplist import EVE_SKIP, plain_reason
 from waive.db import HospitalRow, session_scope
@@ -38,14 +38,18 @@ def _not_checked(session, hospital: HospitalRow) -> dict[str, str | None]:
     }
 
 
-def _own_website(hospital: HospitalRow) -> str | None:
-    """The host of the hospital's website as the registry knows it, for the recheck notice; None
-    when it has none, or discovery matched it unsure and nobody confirmed it (the website check
-    links the same `www.` address)."""
+def _own_website(session, hospital: HospitalRow) -> dict[str, str] | None:
+    """The link to the hospital's website as the registry knows it, for the recheck notice: the
+    page a person set (`waive atlas set-website`) while the domain is still its, else the `www.`
+    host the website check links; None when it has none, or discovery matched it unsure and
+    nobody confirmed it."""
     domain = hospital.website_domain
     if not domain or domain_unconfirmed(domain, hospital.domain_confidence):
         return None
-    return domain if domain.startswith("www.") else f"www.{domain}"
+    if page := website_page(session, hospital):
+        return {"href": page, "text": page.removeprefix("https://").removesuffix("/")}
+    host = domain if domain.startswith("www.") else f"www.{domain}"
+    return {"href": f"https://{host}", "text": host}
 
 
 def _under_review(hospital: HospitalRow) -> dict[str, str]:
@@ -135,7 +139,7 @@ def atlas_sheet(request: Request, ccn: str) -> HTMLResponse:
                 hospital=_under_review(hospital),
                 ledger=None if held else ledger_view(session, ccn),
                 held=held,
-                website=_own_website(hospital) if held else None,
+                website=_own_website(session, hospital) if held else None,
             )
         sheet, row = found
         sources = {s.id: s for s in sheet.sources}

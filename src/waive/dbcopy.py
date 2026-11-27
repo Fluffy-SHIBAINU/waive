@@ -761,11 +761,11 @@ def _website(
 
 def _website_decision(row: Mapping[str, Any]) -> bool:
     """A review item recording the admin's ruling on the website (`confirm_domain`'s
-    `website_confirmed`, `clear_wrong_domain`'s `domain` item naming what it cleared): the
-    website a copy keeps rests on it, and discovery reads the rejections, so it is never
-    deleted."""
+    `website_confirmed`, `set_website`'s `website_set`, `clear_wrong_domain`'s `domain` item
+    naming what it cleared): the website a copy keeps rests on it, and discovery reads the
+    rejections, so it is never deleted."""
     detail = row["detail"] if isinstance(row["detail"], Mapping) else {}
-    return row["kind"] == "website_confirmed" or (
+    return row["kind"] in ("website_confirmed", "website_set") or (
         row["kind"] == "domain" and bool(detail.get("cleared"))
     )
 

@@ -329,22 +329,41 @@ def diff_sheets(old: ProcedureSheet | None, new: ProcedureSheet) -> dict[str, di
     return diff
 
 
-def publish_sheet(session: Session, sheet: ProcedureSheet) -> SheetRow | None:
-    latest = repo.latest_sheet(session, sheet.hospital.ccn)
+def publish_sheet(
+    session: Session, sheet: ProcedureSheet, *, checked_by: str | None = None
+) -> SheetRow | None:
+    """Store `sheet` as the hospital's next version, or nothing when it changes nothing.
+    `checked_by` names the person who compared it with the policy text; only `holds.approve_sheet`
+    passes one (repo.needs_person_check)."""
+    ccn = sheet.hospital.ccn
+    latest = repo.latest_sheet(session, ccn)
     previous = latest[0] if latest else None
-    hold = repo.open_hold(session, sheet.hospital.ccn)
+    hold = repo.open_hold(session, ccn)
     # On hold, a published sheet is stored held (repo.add_sheet_version): diffed as such, an
     # unchanged refresh adds no version.
     stored = sheet
     if hold is not None and sheet.status is SheetStatus.PUBLISHED:
         stored = sheet.model_copy(update={"status": SheetStatus.HELD})
+    # Where a person must check new versions, a published one is stored held too, but only when
+    # it changes something: an unchanged rebuild of a live sheet leaves it live.
+    elif repo.needs_person_check(sheet, checked_by) and (
+        previous is None or diff_sheets(previous, sheet)
+    ):
+        stored = sheet.model_copy(update={"status": SheetStatus.HELD})
     diff = diff_sheets(previous, stored)
     if previous is not None and not diff:
         if hold is not None and stored is sheet and hold.blocked_version == previous.version:
             hold.blocked_version = None  # the pipeline now holds the same sheet for its own reason
+        if sheet.status is SheetStatus.HELD:
+            repo.drop_person_checks(session, ccn)  # the same: on hold or not, approve waits on it
+        elif hold is None and stored is not sheet:
+            # The newest version is this sheet, held: now only a person's check keeps it back.
+            repo.ask_person_check(session, ccn, previous.version)
         return None
     version = 1 if previous is None else previous.version + 1
-    return repo.add_sheet_version(session, sheet.model_copy(update={"version": version}), diff)
+    return repo.add_sheet_version(
+        session, sheet.model_copy(update={"version": version}), diff, checked_by=checked_by
+    )
 
 
 def _latest_by_hospital(
