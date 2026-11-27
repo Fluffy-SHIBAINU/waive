@@ -372,7 +372,9 @@ def typed_bill(
         if account := sent["account_reference"][:40]:
             typed["account_reference"] = account
         type_bill(case.ctx, case.case_id, sent["hospital_ccn"], typed)
-        return case.to("household")
+        # An account number shaped like an SSN was dropped: the next page says so.
+        dropped = account_reference.strip() and not account
+        return case.to("household", "?dropped=account" if dropped else "")
 
 
 def _programs(answer: str, card: str) -> tuple[str, ...]:
@@ -387,12 +389,12 @@ def _programs(answer: str, card: str) -> tuple[str, ...]:
 
 
 @both("GET", "/household", response_class=HTMLResponse)
-def senior_household_form(request: Request, token: str):
+def senior_household_form(request: Request, token: str, dropped: str = ""):
     with opened(request, token) as case:
         shown = case.view()
         if _locked(shown):
             return case.to("result")
-        return case.page("senior_household.html", shown)
+        return case.page("senior_household.html", shown, dropped_account=dropped == "account")
 
 
 # The most people the household questions take, here and on the check page's fix form.

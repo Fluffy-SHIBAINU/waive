@@ -397,3 +397,96 @@ def test_social_security_number_shapes():
         assert drop_ssn(kept) == kept, kept
     assert BillExtract(account_reference="123-45-6789").account_reference is None
     assert BillExtract(statement_date=date(2026, 9, 3)).statement_date == date(2026, 9, 3)
+
+
+# Words that say a photo was taken or read: none may reach a typed case.
+PHOTO_WORDS = ("what we read", "in the photo", "in your photo", "photographed", "new photo")
+
+
+def test_a_typed_case_never_says_a_photo_was_read():
+    client, ai = typed_client()
+    base = start(client)
+    # A typed date that is not marked as the first bill: the provisional-date notes show.
+    type_through(
+        client,
+        base,
+        {"hospital_ccn": "229999", "statement_date": "2026-09-03"},
+        income={"amount": "1900"},
+    )
+    pages = {"result": client.get(f"{base}/result").text, "check": client.get(base).text}
+    assert (
+        "<h1>Check your details</h1>" in pages["check"] and "<h2>Your bill</h2>" in pages["check"]
+    )
+    assert "Counted from the statement date (September 3, 2026)." in pages["check"]
+    client.post(f"{base}/approve")
+    pages["form"] = client.get(f"{base}/form").text
+    assert "Counted from this bill's date." in pages["form"]
+    pages["reminders"] = client.get(f"{base}/reminders.ics").text
+    pages["packet"] = pdf_text(client.get(f"{base}/packet.pdf").content)
+    assert "Counted from the date of the statement you gave Waive" in pages["packet"]
+    # A typed hospital with no checked policy: the wait page.
+    other = start(client)
+    pages["wait"] = type_through(client, other, {"hospital_ccn": "228888"}).text
+    assert f'<a href="{other}/bill" class="btn quiet">Start again</a>' in pages["wait"]
+    # An income above every limit: the answer points at the check page in the same words.
+    third = start(client)
+    pages["not eligible"] = type_through(
+        client, third, {"hospital_ccn": "229999"}, income={"amount": "900000", "period": "year"}
+    ).text
+    assert "The next page shows the details we used." in pages["not eligible"]
+    for name, text in pages.items():
+        folded = " ".join(text.split()).lower()
+        for words in PHOTO_WORDS:
+            assert words not in folded, (name, words)
+    assert ai.calls == []
+
+
+def test_the_typed_and_photo_steps_say_what_happens_to_what_is_sent():
+    client, ai = typed_client()
+    base = start(client)
+    photo_step = client.get(f"{base}/bill").text
+    assert COVER_SSN in photo_step
+    assert (
+        "Your photo is sent to an AI reading service so the bill can be read. Waive does not "
+        "keep the photo. It keeps what was read, encrypted, with your case. You can delete your "
+        "case at any time."
+    ) in photo_step
+    assert "stays private" not in photo_step
+    typed = client.get(f"{base}/type").text
+    assert (
+        "No photo is needed. What you type is not sent to an AI reading service. Waive keeps it "
+        "encrypted with your case, and you can delete your case at any time."
+    ) in typed
+    assert "private" not in typed.lower()
+
+
+def test_the_next_page_says_when_a_typed_account_number_was_dropped():
+    client, ai = typed_client()
+    base = start(client)
+    note = "We did not keep the account number you typed because it has nine digits"
+    dropped = client.post(
+        f"{base}/type",
+        data={"hospital_ccn": "229999", "account_reference": "123 45 6789"},
+        follow_redirects=False,
+    )
+    assert dropped.headers["location"] == f"{base}/household?dropped=account"
+    page = client.get(dropped.headers["location"]).text
+    assert note in page and "You can write it on the form yourself." in page
+    kept = client.post(
+        f"{base}/type",
+        data={"hospital_ccn": "229999", "account_reference": "A-1001"},
+        follow_redirects=False,
+    )
+    assert kept.headers["location"] == f"{base}/household"
+    assert note not in client.get(kept.headers["location"]).text
+    assert ai.calls == []
+
+
+def test_see_enclosed_statement_only_where_the_packet_asks_for_the_statement():
+    client, ai = typed_client()
+    base = start(client)
+    type_through(client, base, {"hospital_ccn": "229999"}, income={"amount": "1900"})
+    client.post(f"{base}/approve")
+    text = pdf_text(client.get(f"{base}/packet.pdf").content)
+    assert "enclosed statement" in text
+    assert "[ ] A copy of the hospital statement" in text

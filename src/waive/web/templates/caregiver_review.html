@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Check what we read{% endblock %}
+{% block title %}Check your details{% endblock %}
 {% block content %}
-<h1>Check what we read</h1>
+<h1>Check your details</h1>
 {% if case.status == "approved" and case.result and case.next_step == "ship" %}
 <p class="card status-not_covered big">Approved. This ambulance bill goes to SHIP, the free Medicare help line: 1-877-839-2675.</p>
 <p><a href="{{ links.form }}" class="btn primary">What to do next</a></p>
@@ -16,7 +16,7 @@
 {% endif %}
 
 {% if case.bill %}
-<h2>What we read from the bill</h2>
+<h2>Your bill</h2>
 <div class="card">
   <div class="row"><span>Hospital</span><strong>{{ case.hospital_name or case.bill.hospital_name or "unknown" }}</strong></div>
   <div class="row"><span>Amount due</span><strong>{{ money(case.bill.amount_due) }}</strong></div>
@@ -49,7 +49,7 @@
 <div class="card">
   <div class="row"><span>Apply by</span><strong>{{ long_date(case.deadlines.application_deadline) }}</strong></div>
   <div class="row"><span>No collections before</span><strong>{{ long_date(case.deadlines.collections_allowed_from) }}</strong></div>
-  {% if not case.deadlines.anchor_confirmed %}<p class="muted">Counted from the statement in the photo ({{ long_date(case.bill.statement_date) }}). The law counts from the first bill after discharge, so the real dates may be earlier. Enter the first bill's date under "Fix something" to correct them.</p>{% endif %}
+  {% if not case.deadlines.anchor_confirmed %}<p class="muted">Counted from the statement date ({{ long_date(case.bill.statement_date) }}). The law counts from the first bill after discharge, so the real dates may be earlier. Enter the first bill's date under "Fix something" to correct them.</p>{% endif %}
   {% if case.deadlines.collection_notice_too_early %}<p>The collection notice came too early. The packet includes a note about this.</p>{% endif %}
 </div>
 {% endif %}

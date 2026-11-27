@@ -133,7 +133,7 @@ def start_from_link(
 
 @router.get("/c/{token}", response_class=HTMLResponse)
 def caregiver_review(request: Request, token: str, fix: str = "") -> HTMLResponse:
-    """The "Check what we read" page: the step after the result, and what the full link itself
+    """The "Check your details" page: the step after the result, and what the full link itself
     opens. `fix` opens the correction form (the read-back's "No, fix it" lands here)."""
     with opened(request, token) as case:
         shown = case.view()

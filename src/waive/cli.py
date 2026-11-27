@@ -53,9 +53,9 @@ from waive.atlas.website_confirm import (
 )
 from waive.auth import sessions
 from waive.cases.evaluate import evaluate_corpus, write_report
-from waive.cases.service import purge_cases
+from waive.cases.service import purge_cases, scrub_ssn
 from waive.cases.synth import generate_corpus
-from waive.cases.vault import new_key
+from waive.cases.vault import cipher_from_settings, new_key
 from waive.cloud.cli import cloud_app
 from waive.config import Settings
 from waive.db import init_db, make_engine, session_scope
@@ -881,6 +881,36 @@ def db_purge() -> None:
         f"Deleted {counts['abandoned']} abandoned and {counts['expired']} expired case(s)."
     )
     console.print(f"Deleted {signed_out} expired sign-in session(s).")
+
+
+@db_app.command("scrub-ssn")
+def db_scrub_ssn(
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Count what would be dropped; write nothing"
+    ),
+    verify: bool = typer.Option(
+        False, "--verify", help="Write nothing; exit 1 if any value shaped like an SSN remains"
+    ),
+) -> None:
+    """Drop every value shaped like a Social Security number (123-45-6789, 123 45 6789, nine
+    digits in a row) from every saved case, by the rule new cases are saved under, and re-save
+    only the cases that changed. Prints counts, never the values. Runbook:
+    docs/runbooks/ssn-scrub.md. Free."""
+    settings = Settings()
+    with session_scope(_engine(settings)) as session:
+        counts = scrub_ssn(session, cipher_from_settings(settings), write=not (dry_run or verify))
+    read, changed, dropped = counts["read"], counts["changed"], counts["dropped"]
+    if verify:
+        console.print(
+            f"Read {read} case(s): {dropped} value(s) shaped like an SSN left in {changed} case(s)."
+        )
+        if dropped:
+            raise typer.Exit(code=1)
+        return
+    verb = "Would drop" if dry_run else "Dropped"
+    console.print(
+        f"Read {read} case(s). {verb} {dropped} value(s) shaped like an SSN from {changed} case(s)."
+    )
 
 
 @db_app.command("upgrade")

@@ -10,13 +10,13 @@
 <h2>What happens next</h2>
 {% if case.next_step == "ship" %}
 <p class="big">Waive has no form for an ambulance bill. SHIP counselors are free and can appeal it through Medicare: call 1-877-839-2675 or visit shiphelp.org.</p>
-<p><a href="{{ links.review }}" class="btn">Check what we read</a></p>
+<p><a href="{{ links.review }}" class="btn">Check your details</a></p>
 {% elif case.status == "approved" %}
 <p class="big">Your {{ "letter" if case.next_step != "fap" else "form" }} is ready. Print it, sign it and send it.</p>
 <p><a href="{{ links.form }}" class="btn primary">Your {{ "letter" if case.next_step != "fap" else "form and reminders" }}</a></p>
 {% else %}
-<p class="big">Check what we read. Then we make the {{ "letter" if case.next_step != "fap" else "form" }} for you to sign and send. You never pay anything to use Waive.</p>
-<p><a href="{{ links.review }}" class="btn primary">Check what we read</a></p>
+<p class="big">Check your details. Then we make the {{ "letter" if case.next_step != "fap" else "form" }} for you to sign and send. You never pay anything to use Waive.</p>
+<p><a href="{{ links.review }}" class="btn primary">Check your details</a></p>
 {% endif %}
 {% include "_keep_case.html" %}
 {% else %}

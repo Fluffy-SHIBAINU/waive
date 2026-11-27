@@ -10,8 +10,8 @@ MIN_ECA_WAIT_DAYS = 120
 # Shown wherever provisional dates appear (review page, packet, calendar). Both clocks run from
 # the first post-discharge statement (26 CFR 1.501(r)-6); a later statement overstates them.
 ANCHOR_CAVEAT = (
-    "Counted from the statement that was photographed; the law counts from the first bill "
-    "after discharge, so the real dates may be earlier."
+    "Counted from the date of the statement you gave Waive; the law counts from the first "
+    "bill after discharge, so the real dates may be earlier."
 )
 
 

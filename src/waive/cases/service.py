@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from waive.ai.client import AIClient
 from waive.atlas import repo
 from waive.atlas.schema import DocType
-from waive.cases.extract import BillExtract, extract_bill, extract_income
+from waive.cases.extract import BillExtract, drop_ssn, extract_bill, extract_income
 from waive.cases.images import prepare_image
 from waive.cases.match import MatchCandidate, fap_domain, is_confident, match_hospital
 from waive.cases.vault import FieldCipher, Scope, TokenSigner
@@ -639,6 +639,42 @@ def purge_cases(session: Session, today: date) -> dict[str, int]:
         unlink_accounts(session, row.id)
         session.delete(row)
         counts[kind] += 1
+    session.flush()
+    return counts
+
+
+def _without_ssn(value: Any) -> tuple[Any, int]:
+    """`value` with every string shaped like a Social Security number dropped (None in a dict,
+    left out of a list), at any depth, and how many were dropped."""
+    if isinstance(value, str):
+        return (None, 1) if drop_ssn(value) is None else (value, 0)
+    if isinstance(value, dict):
+        pairs = {key: _without_ssn(item) for key, item in value.items()}
+        return {key: kept for key, (kept, _) in pairs.items()}, sum(n for _, n in pairs.values())
+    if isinstance(value, list):
+        kept = [item for item in value if not (isinstance(item, str) and drop_ssn(item) is None)]
+        inner = [_without_ssn(item) for item in kept]
+        return [item for item, _ in inner], len(value) - len(kept) + sum(n for _, n in inner)
+    return value, 0
+
+
+def scrub_ssn(session: Session, cipher: FieldCipher, *, write: bool = True) -> dict[str, int]:
+    """One pass over every saved case: drop each value shaped like a Social Security number from
+    the sealed blob, by the rule new values are saved under (`drop_ssn`), and re-seal only the
+    cases that changed. `write=False` only counts (a dry run, or the check that none is left).
+    Returns counts, never values. A blob that cannot be opened raises before anything is
+    written, and the caller's transaction rolls back."""
+    counts = {"read": 0, "changed": 0, "dropped": 0}
+    for row in session.scalars(select(CaseRow).order_by(CaseRow.id)):
+        counts["read"] += 1
+        if not row.sealed:
+            continue
+        cleaned, dropped = _without_ssn(cipher.decrypt(row.sealed))
+        if dropped:
+            counts["changed"] += 1
+            counts["dropped"] += dropped
+            if write:
+                row.sealed = cipher.encrypt(cleaned)
     session.flush()
     return counts
 

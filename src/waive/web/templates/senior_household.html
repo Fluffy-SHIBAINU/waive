@@ -2,6 +2,7 @@
 {% block title %}Two quick questions{% endblock %}
 {% block content %}
 <h1>How many people live in your home, counting you?</h1>
+{% if dropped_account %}<p class="card big">We did not keep the account number you typed because it has nine digits, like a Social Security number. You can write it on the form yourself.</p>{% endif %}
 {% if problem %}<p class="card big">{{ problem }}</p>{% endif %}
 <form method="post" action="{{ links.household }}" class="stack">
   <div class="choices count">

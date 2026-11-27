@@ -372,7 +372,7 @@ def test_opening_a_case_from_the_history_mints_a_fresh_full_link(monkeypatch):
     # The same life as any full link.
     assert timedelta(days=364) < claims.expires_at - datetime.now(UTC) <= timedelta(days=365)
     page = client.get(location)
-    assert page.status_code == 200 and "Check what we read" in page.text
+    assert page.status_code == 200 and "Check your details" in page.text
     assert "$1,850.00" in page.text
     # No link is stored with the account: the table has the case's id and nothing to open it.
     [link] = rows(engine, AccountCaseRow)
@@ -513,7 +513,7 @@ def test_the_history_says_in_plain_words_how_far_each_case_got():
 
     assert "Waiting for a photo of the bill" in status()
     client.post(f"{base}/bill", files=photo())
-    assert "Bill read. Check what we read." in status()
+    assert "Bill read. Check your details." in status()
     client.post(f"{base}/confirm", data={"answer": "yes"})
     assert "Some questions are left" in status()
     client.post(f"{base}/household", data={"size": "1", "programs": "none"})
