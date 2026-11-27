@@ -135,6 +135,10 @@ def test_a_future_date_or_one_before_the_case_shows_a_plain_error_and_saves_noth
         assert f"<h1>{title}</h1>" in page.text, typed
         assert sealed_of(client, links.case_id) == before, typed
     assert "Send it by" in client.get(f"{base}/form").text
+    # What was typed comes back in the field escaped, never as markup.
+    page = client.post(f"{base}/sent", data={"on": '"><i>x', "back": "form"})
+    assert '"><i>x' not in page.text and 'value="&#34;&gt;&lt;i&gt;x"' in page.text
+    assert sealed_of(client, links.case_id) == before
 
 
 def test_the_limited_link_cannot_record_or_remove_the_date():
