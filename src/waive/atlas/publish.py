@@ -354,11 +354,11 @@ def publish_sheet(
     if previous is not None and not diff:
         if hold is not None and stored is sheet and hold.blocked_version == previous.version:
             hold.blocked_version = None  # the pipeline now holds the same sheet for its own reason
+        if sheet.status is SheetStatus.HELD:
+            repo.drop_person_checks(session, ccn)  # the same: on hold or not, approve waits on it
         elif hold is None and stored is not sheet:
             # The newest version is this sheet, held: now only a person's check keeps it back.
             repo.ask_person_check(session, ccn, previous.version)
-        elif hold is None and sheet.status is SheetStatus.HELD:
-            repo.drop_person_checks(session, ccn)  # the pipeline holds it for its own reason
         return None
     version = 1 if previous is None else previous.version + 1
     return repo.add_sheet_version(

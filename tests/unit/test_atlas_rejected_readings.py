@@ -19,7 +19,7 @@ from waive.atlas.findings import (
     quote_key,
     record_findings,
 )
-from waive.atlas.holds import approve_sheet
+from waive.atlas.holds import approve_sheet, hold, release
 from waive.atlas.pipeline import build_hospital
 from waive.atlas.tavily_gateway import ExtractedPage
 from waive.atlas.verify import AUDIT_FINDING_HOLD_REASON
@@ -214,3 +214,25 @@ def test_the_runbook_names_the_fingerprint_of_the_shipped_file():
     runbook = Path(__file__).parents[2] / "docs" / "runbooks" / "atlas-guard-2026-11-27.md"
     fingerprint = hashlib.sha256(findings_file(NAME).read_bytes()).hexdigest()
     assert f"`{fingerprint}`" in runbook.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("ccn", sorted(TAKEN_DOWN))
+def test_approve_refuses_a_released_copy_that_still_quotes_a_rejected_reading(ccn, monkeypatch):
+    # The live state of the three: published with the old reading, then held (the copy quotes
+    # the same words). Released in a review-required state, the copy waits for a person; approve
+    # still refuses it, whatever the person checked.
+    [entry] = [entry for entry in ENTRIES if entry["ccn"] == ccn]
+    engine = built(entry)
+    with session_scope(engine) as session:
+        assert rebuild_from_sources(session, reading(entry), ccn, TODAY).outcome == "published"
+        hold(session, [ccn], "rechecking", "owner", NOW)
+        record_findings(session, load_findings(findings_file(NAME)))
+    monkeypatch.setenv("WAIVE_REVIEW_REQUIRED_STATES", "MA")
+    with session_scope(engine) as session:
+        assert "wait for a person's check" in release(session, ccn, "owner", NOW)
+    with pytest.raises(ValueError, match=f"audit upheld as wrong \\({FREE}\\)"):
+        with session_scope(engine) as session:
+            approve_sheet(session, ccn, "A. Person", NOW)
+    with session_scope(engine) as session:
+        assert repo.published_sheet(session, ccn) is None
+        assert repo.awaiting_check(session, ccn) is not None  # untouched: nothing was written

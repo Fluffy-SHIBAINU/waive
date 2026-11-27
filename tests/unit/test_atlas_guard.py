@@ -301,3 +301,23 @@ def test_only_person_run_code_passes_a_check_and_nothing_in_the_pipeline_calls_a
     assert passing <= MAY_PASS_A_CHECK
     assert ("atlas/holds.py", "approve_sheet") in passing
     assert approving == {("cli.py", "atlas_approve")}
+
+
+def test_an_owner_hold_on_a_waiting_version_keeps_it_waiting_unless_the_pipeline_holds_it(gated):
+    engine = make_engine_with_hospital(REAL_HOSPITAL)
+    with session_scope(engine) as session:
+        build_hospital(session, FakeGateway(), FakeAI(), "220031", TODAY)  # v1 waits
+        hold(session, ["220031"], "rechecking", "owner", NOW)  # nothing to take down
+        assert release(session, "220031", "owner", NOW).endswith(
+            "after comparing version 1 with the policy text: "
+            "waive atlas approve --ccn 220031 --by <name>"
+        )
+        # Held again, and meanwhile the pipeline holds the same sheet for its own reason.
+        hold(session, ["220031"], "rechecking", "owner", NOW)
+        sheet, _ = repo.latest_sheet(session, "220031")
+        assert publish_sheet(session, sheet) is None  # held, unchanged
+        assert release(session, "220031", "owner", NOW).endswith(
+            "version 1 is held by the pipeline, an admin decides"
+        )
+        assert approve_sheet(session, "220031", CHECKER, NOW).endswith("unchanged")
+        assert repo.published_sheet(session, "220031") is None

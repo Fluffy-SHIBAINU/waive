@@ -23,10 +23,10 @@ Change only the `WAIVE_IMAGE` line of `/opt/waive/.env`, then:
 cd /opt/waive && docker compose up -d app
 ```
 
-Rollback: set `WAIVE_IMAGE` back to `waive:22e23f2` and run the same command. Also remove the
-line that step 2 adds. The old image ignores it, so a changed rebuild there publishes again. The
-old image has no `waive atlas approve`, so a version stored held for a person's check stays
-held there.
+Rollback: set `WAIVE_IMAGE` back to `waive:22e23f2`, remove the line that step 2 adds
+(`sed -i '/^WAIVE_REVIEW_REQUIRED_STATES=/d' /opt/waive/.env`), and run the same command. The old
+image ignores that setting, so a changed rebuild there publishes again. The old image has no
+`waive atlas approve`, so a version stored held for a person's check stays held there.
 
 The image carries the reviewed findings file. Check its fingerprint and stop if it differs. Expect
 `69b8c60cccacf176dc0bd534a2965c0fb1be23a1e86506981767ead8d33138e7`:
@@ -44,10 +44,11 @@ Read only this key. First check that the key is not already set (expect `0`):
 grep -c '^WAIVE_REVIEW_REQUIRED_STATES=' /opt/waive/.env
 ```
 
-Add the line, then restart the app (the image is unchanged from step 1):
+Add the line, then restart the app (the image is unchanged from step 1). The leading newline
+keeps the line off the file's last line when that one has no newline at its end:
 
 ```sh
-printf '%s\n' 'WAIVE_REVIEW_REQUIRED_STATES=MA' >> /opt/waive/.env
+printf '\nWAIVE_REVIEW_REQUIRED_STATES=MA\n' >> /opt/waive/.env
 ```
 
 ```sh
@@ -75,7 +76,10 @@ What the setting does from now on:
 - An unchanged rebuild of a live sheet writes nothing, so the sheet stays live.
 - **The cost:** a rebuild that changes anything on one of the 18 live sheets takes its page to
   "under review" until a person approves the new version. The old version does not stay on the
-  page meanwhile.
+  page meanwhile. A state-wide command can take many pages down in one run:
+  `waive atlas overlay --state MA`, `waive atlas recheck --withdraw` and `waive learn
+  publish-reported --state MA`. Overlay and publish-reported print only how many sheets they
+  updated, without saying that the versions were stored held. Check `/stats` after them.
 - A version the pipeline holds for a reason of its own (a disagreement, an upheld finding, an
   unconfirmed website) gets no `person_check` item, and approve never publishes it.
 - The fictional demo hospital (229999) is exempt, so the phone demo still works.
@@ -92,7 +96,9 @@ cd /opt/waive && docker compose exec app waive atlas approve --ccn <CCN> --by "<
 ```
 
 The command prints the version checked, the version published and the income rule that goes
-live beside the one before. `--by` is required and has no default. The `person_check` item
+live beside the one before. `--by` is required and has no default. Approve refuses, and writes
+nothing, when the version still quotes words an upheld audit finding names (step 4), whoever
+checked it. The `person_check` item
 records `checked_by`, `checked_at` and `published_version`. Only a person runs approve. Never run
 it from an agent's session or a script: no pipeline code calls it, and a test keeps it that way.
 "Resolve" on that item in the console's review queue publishes nothing; approve then answers "no
@@ -105,7 +111,9 @@ The person-run commands under this setting:
   `released; nothing published: MA sheets wait for a person's check; after comparing version N
   with the policy text: waive atlas approve --ccn <CCN> --by <name>`. Release is not a check of
   the sheet: its `--by` defaults to `user@host`, and the held copies of 220074, 220066 and 221302
-  still quote the rejected words. The owner asked that no held sheet be released.
+  still quote the rejected words. After step 4, approve refuses those copies. Without the
+  setting, release publishes such a copy as it always has: release does not read the findings.
+  The owner asked that no held sheet be released.
 - **`waive atlas correct`** keeps working. A person checked each new quote against the policy
   body, in the file the pull request reviewed, and the value stays. Its versions are published as
   before.
@@ -143,9 +151,19 @@ now reads "For current information, see the hospital's own website:
 www.baystatehealth.org/mercy". `/atlas/220066.json` is still `under_review`.
 
 **For later rebuilds:** Mercy now shares the website `baystatehealth.org` with the Baystate four.
-A rebuild of Mercy that finds no income rule in its own stored documents may borrow the policy
-of a Baystate sibling with a published sheet. Baystate's current policy names Baystate Mercy
-Hospital. Under step 2 such a rebuild waits for a person's check either way.
+Sibling lending (`_share_sibling_sources`) is the only code that reads siblings on one website,
+and only a sibling with a published sheet lends:
+
+- A rebuild of Mercy that finds no income rule in its own stored documents may borrow a
+  Baystate sibling's policy, once one of them is published again. Baystate's current policy names
+  Baystate Mercy Hospital.
+- Once Mercy is published, it can lend in the same way to a Baystate hospital that has no income
+  rule of its own.
+- The four are on hold now, so nobody lends today.
+
+Not checked: whether Mercy's stored Trinity Health documents, now off its website, are set aside
+as another owner's on a rebuild (the foreign-owner rule also reads the hospital's name and town).
+Under step 2 every such rebuild waits for a person's check either way.
 
 ## 4. The rejected readings
 
