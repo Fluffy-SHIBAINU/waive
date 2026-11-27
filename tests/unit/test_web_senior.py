@@ -390,3 +390,16 @@ def test_the_review_page_labels_the_ambulance_approve_button():
     client.post(f"{base}/income", files=photo())
     review = client.get(f"/c/{links.caregiver_token}").text
     assert "Looks right, show me what to do" in review
+
+
+def test_the_photo_step_says_where_the_photo_goes_and_what_is_kept():
+    """2026-11-27: "Your bill stays private" was untrue: the photo goes to an AI reading service,
+    and what is read is kept with the case. No claim is made for what the service keeps."""
+    client, links = seeded_client()
+    page = client.get(f"/s/{links.senior_token}").text
+    assert (
+        "Your photo is sent to an AI reading service so the bill can be read. Waive does not keep "
+        "the photo. It keeps what was read, encrypted, with your case. You can delete your case "
+        "at any time."
+    ) in page
+    assert "stays private" not in page and "only use it to check" not in page
