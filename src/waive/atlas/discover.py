@@ -3,7 +3,8 @@
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from datetime import datetime
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 from sqlalchemy.orm import Session
 
@@ -11,6 +12,7 @@ from waive.atlas import repo
 from waive.atlas.schema import HospitalRef
 from waive.atlas.states import STATE_NAME, US_STATES, states_named
 from waive.atlas.tavily_gateway import SearchHit, TavilyGateway
+from waive.db import HospitalRow
 
 DIRECTORY_DOMAINS = frozenset(
     {
@@ -332,6 +334,69 @@ def rejected_domains(session: Session, ccn: str) -> frozenset[str]:
     would likely have found the same wrong site again."""
     items = repo.review_items_of_kind(session, ccn, "domain")
     return frozenset(item.detail["cleared"] for item in items if item.detail.get("cleared"))
+
+
+# A person set the hospital's website (`waive atlas set-website`): a resolved item that keeps the
+# page address the registry's domain cannot hold (the held page links it), the website before,
+# who set it and when.
+WEBSITE_SET = "website_set"
+
+
+def website_page(session: Session, row: HospitalRow) -> str | None:
+    """The page a person set as the hospital's website (`set_website`), while the registry's
+    domain is still that page's; else None."""
+    items = repo.review_items_of_kind(session, row.ccn, WEBSITE_SET)
+    set_here = [item for item in items if (item.detail or {}).get("domain") == row.website_domain]
+    return set_here[-1].detail.get("page") if set_here else None
+
+
+def set_website(session: Session, ccn: str, url: str, by: str, now: datetime) -> str:
+    """Set the hospital's website to the page at `url`, as a person checked it: the registry's
+    domain becomes the page's (`host_of`) at CONFIRMED_CONFIDENCE, and a resolved `website_set`
+    item keeps the page address, the domain, confidence and page before, who and when. Nothing
+    else is written: no sheet version, no hold, no rebuild, so it is safe on hold. Refuses (before
+    any write) a blank name, an address that is not https on a named host, and a directory."""
+    if not by.strip():
+        raise ValueError("set-website needs the name of the person who set it (--by)")
+    parts = urlsplit(url.strip())
+    host = parts.hostname or ""
+    if (
+        parts.scheme != "https"
+        or "." not in host
+        or parts.username
+        or parts.password
+        or parts.port not in (None, 443)
+    ):
+        raise ValueError(f"not an https address on a named host: {url!r}; nothing was changed")
+    domain = host_of(url.strip())
+    if is_directory(domain):
+        raise ValueError(f"{domain} is a directory, not a hospital's site; nothing was changed")
+    row = repo.lock_hospital(session, ccn)
+    if row is None:
+        raise ValueError(f"not in the registry: {ccn}; nothing was changed")
+    page = urlunsplit(("https", host, parts.path or "/", parts.query, ""))
+    label = f"{row.ccn} {row.name}"
+    was = {
+        "domain": row.website_domain,
+        "confidence": row.domain_confidence,
+        "page": website_page(session, row),
+    }
+    before = was["page"] or row.website_domain or "not set"
+    if (row.website_domain, row.domain_confidence, was["page"]) == (
+        domain,
+        CONFIRMED_CONFIDENCE,
+        page,
+    ):
+        return f"{label}: website already {page}; unchanged"
+    row.website_domain, row.domain_confidence = domain, CONFIRMED_CONFIDENCE
+    detail = {"domain": domain, "page": page, "was": was, "by": by.strip(), "at": now.isoformat()}
+    item = repo.add_review_item(session, ccn, WEBSITE_SET, detail)
+    item.status = "resolved"
+    session.flush()
+    return (
+        f"{label}: website {before} (confidence {was['confidence']}) -> {page} "
+        f"(domain {domain}, confidence {CONFIRMED_CONFIDENCE}); no sheet written"
+    )
 
 
 # Task 7.15a: discovery chose same-named hospitals elsewhere, at confidence 0.9. Good Samaritan

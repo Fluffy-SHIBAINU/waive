@@ -21,6 +21,7 @@ from waive.atlas.corrections import (
     corrections_file,
     load_corrections,
 )
+from waive.atlas.discover import set_website
 from waive.atlas.eve_import import load_decisions, set_eve_websites
 from waive.atlas.eve_refetch import (
     MISSING_SOURCES,
@@ -844,6 +845,29 @@ def atlas_release(
     with session_scope(_engine(Settings())) as session:
         try:
             line = release(session, ccn, by or _operator(), datetime.now(UTC))
+        except ValueError as error:
+            typer.echo(str(error))
+            raise typer.Exit(1) from error
+        typer.echo(line)
+        if dry_run:
+            session.rollback()
+    typer.echo("Dry run: nothing was written." if dry_run else "Done.")
+
+
+@atlas_app.command("set-website")
+def atlas_set_website(
+    ccn: str = typer.Option(..., "--ccn", help="Hospital CCN"),
+    url: str = typer.Option(..., "--url", help="The hospital's own page, https://..."),
+    by: str = typer.Option(..., "--by", help="Your name: the person who checked the page"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print what would change; write nothing"),
+) -> None:
+    """Set a hospital's website to a page a person checked: the registry's domain becomes the
+    page's, confirmed (1.0), and the held page's notice links the page itself. Records the
+    website before, who set it and when. Writes no sheet: nothing is published, rebuilt or
+    released, so it is safe for a hospital on hold. No paid calls."""
+    with session_scope(_engine(Settings())) as session:
+        try:
+            line = set_website(session, ccn, url, by, datetime.now(UTC))
         except ValueError as error:
             typer.echo(str(error))
             raise typer.Exit(1) from error
