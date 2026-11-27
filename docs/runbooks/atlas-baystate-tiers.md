@@ -1,7 +1,7 @@
 # Runbook: Baystate's 151–300% discount band, on full charges only
 
-Prepared 2026-11-27 for the owner. Nothing here was run against the server. Each command is meant
-to be approved on its own line.
+Prepared 2026-11-27 for the owner; updated the same day for `waive:fd05a19` (PR #22). Nothing
+here was run against the server. Each command is meant to be approved on its own line.
 
 Baystate Health's policy (Exhibit 1, "Effective Date 1/1/2026") gives incomes of 151–300% of the
 poverty level a discount on gross charges, and 0% on co-payments, deductibles and co-insurance.
@@ -24,26 +24,64 @@ sheet with no free-care band and no table.
 Not in this file: **Baystate Mercy (220066)**. Its sheet must be rebuilt from Baystate's
 documents first.
 
-## The hold comes first (owner decision)
+## Where things stand (2026-11-27, image `waive:fd05a19`)
 
-The four sheets are on hold. `waive atlas correct` refuses a held hospital and writes nothing
-(dry run against a held copy: `REFUSED: on hold; corrections wait for waive atlas release`).
-`waive atlas release` publishes the version the hold blocked, which has no band. So applying this
-file means one of the following:
+- **The four sheets are on hold.** The holds of 2026-11-27 took down published versions 6, 6, 4
+  and 7. The held copies are versions 7, 7, 5 and 8, and they carry PR #18's corrected free-care
+  quote (`0%-150% 100% 100%`).
+- **`WAIVE_REVIEW_REQUIRED_STATES=MA`.** A new Massachusetts version published by a machine path
+  is stored held until a person runs `waive atlas approve` (`docs/runbooks/atlas-guard-2026-11-27.md`).
+  `waive atlas release` in Massachusetts ends a hold and publishes nothing.
+- **Massachusetts is out of `WAIVE_SCHEDULER_STATES`.** No scheduled refresh rebuilds these
+  sheets.
+- **The thirteen old readings are recorded as upheld findings** (`record-findings --shipped
+  ma-2026-11-27`). Among them is the old Health Safety Net free-care quote of these four. Approve
+  refuses a version that still quotes one.
 
-1. **Release, then correct at once.** Each sheet is live without the band for the minutes between
-   the two commands. Before the hold, the live sheets showed the same thing.
-2. **A change that lets `correct` write to a held sheet.** It would write a held version and leave
-   the release to publish it. This is not built; it needs the owner's ruling.
+## The order: release, approve, correct
+
+The order is fixed by three rules:
+
+- `correct` writes only on top of a **published** newest version. It refuses a hospital on hold
+  ("on hold") and one whose newest version waits for a person ("its newest sheet is not
+  published").
+- `release` in Massachusetts publishes nothing. It leaves the held copy waiting for a person's
+  check.
+- `approve` publishes the waiting copy. It refuses if the copy is still on hold, or if it quotes a
+  rejected reading.
+
+So, for each of the four:
+
+1. **`release`:** ends the hold. The held copy (version 7, 7, 5 or 8) now waits for a person.
+2. **`approve --by <second reader>`:** the second reader compares the waiting copy with the policy
+   text, then publishes it (versions 8, 8, 6 and 9). It refuses nothing here, because the copies
+   carry PR #18's quote. If it refuses, stop: the copy is not the state PR #18 left.
+3. **`correct ma-baystate-tiers`:** adds the band on top of the published version (versions 9, 9,
+   7 and 10). It writes them published, since `correct` passes its own check: the corrections file
+   reviewed against the policy body.
+
+Correct cannot run first: it refuses at both earlier steps. Between steps 2 and 3, each sheet is
+live without the band, which is the state before the hold, and the page shows free care to 150%.
+
+- **Before approving,** the second reader also reads this file's dry run (step 3 below), so one
+  person has checked both what goes live and the band that follows. Then run approve and correct
+  back to back.
+- **Not built:** a way to correct the waiting copy so approve publishes it with the band, with no
+  gap. It needs the owner's ruling.
+
+The steps below were not run against the server. Tests run them on a local copy
+(`tests/unit/test_atlas_baystate_guard.py`). The version numbers assume nothing else wrote a
+version for these hospitals since the holds.
 
 ## 1. Deploy the image
 
-Deploy the image as in `docs/runbooks/atlas-quote-corrections-2026-11-27.md`, step 1. No table or
-column is added.
+Deploy an image built from main after this pull request is merged, as in
+`docs/runbooks/atlas-guard-2026-11-27.md`. No table or column is added. Check that
+`WAIVE_REVIEW_REQUIRED_STATES=MA` is still in `/opt/waive/.env`.
 
-**Rollback warning:** an older image reads these bands but ignores `applies_to`. It would then
-tell an insured person "You likely get 59% off this bill". Before rolling back past this image
-after step 4, hold the four hospitals again.
+**Rollback warning:** an older image (`waive:fd05a19` or before) reads these bands but ignores
+`applies_to`. It would then tell an insured person "You likely get 59% off this bill". Before
+rolling back past this image after step 5, hold the four hospitals again.
 
 The file's fingerprint (expect
 `e194170e579dfcc4d271f3f803d91b2de2e450f6e9b860ccd7f77c043cf94f52`; stop if it differs):
@@ -60,39 +98,67 @@ cd /opt/waive && docker compose exec app waive atlas selfcheck --state MA
 
 Expect `0 failed` and exit 0. No paid calls, nothing written.
 
-## 3. Release (option 1 above), then dry run
+## 3. Release
+
+One line each:
 
 ```sh
 cd /opt/waive && docker compose exec app waive atlas release --ccn 220077
 cd /opt/waive && docker compose exec app waive atlas release --ccn 220016
 cd /opt/waive && docker compose exec app waive atlas release --ccn 220065
 cd /opt/waive && docker compose exec app waive atlas release --ccn 220030
+```
+
+Expect, for 220077 (the others alike, with versions 7, 5 and 8):
+
+```text
+220077 BAYSTATE MEDICAL CENTER: released; nothing published: MA sheets wait for a person's check; after comparing version 7 with the policy text: waive atlas approve --ccn 220077 --by <name>
+```
+
+The pages keep the recheck notice.
+
+## 4. The second reader checks, then approves
+
+The second reader opens `/admin/sheets/<CCN>` and compares the waiting version with the policy
+text: free care to 150% under `0%-150% 100% 100%`, BH Hospitals Financial Assistance Policy,
+Exhibit 1. They also read the dry run of step 5. Then, one hospital at a time:
+
+```sh
+cd /opt/waive && docker compose exec app waive atlas approve --ccn 220077 --by "<second reader>" --dry-run
+cd /opt/waive && docker compose exec app waive atlas approve --ccn 220077 --by "<second reader>"
+```
+
+- **Expected:** "version 7 checked by <second reader>; version 8 published; goes live: free care to
+  150%". For 220016, 220065 and 220030 the versions are 7 → 8, 5 → 6 and 8 → 9.
+- **Stop** if approve says the version "quotes words an audit upheld as wrong".
+
+## 5. Correct: dry run, then apply
+
+```sh
 cd /opt/waive && docker compose exec app waive atlas correct ma-baystate-tiers --dry-run
 ```
 
-The dry run makes no download, because PR #18 stored the policy. Each version number is the one
-live after the release, plus one. If the hold and the release are the only changes since PR #18,
-the releases publish v8, v8, v6 and v9, and the dry run goes to v9, v9, v7 and v10. On a local
-held copy, that release-then-dry-run sequence refused nothing. Against a local copy of the four
-sheets as published before the hold (v6, v6, v4 and v7) it printed:
+The dry run makes no download, because PR #18 stored the policy. Expect these lines, then
+`Dry run: nothing was written.` On a local copy of the four sheets as published before the hold
+(v6, v6, v4 and v7), the same lines printed one version lower.
 
 ```text
-220077 BAYSTATE MEDICAL CENTER: version 6 published -> version 7 published
+220077 BAYSTATE MEDICAL CENTER: version 8 published -> version 9 published
   eligibility.discount_tiers: [{"min_fpl_exclusive": "150", "max_fpl_inclusive": "300", "discount_percent": 59, "applies_to": "gross_charges"}] (fills an empty field)
     before: empty
     after:  "151%-300% Baystate Medical Center 59%**" [fap-bab34c10da4de8cf]
     source fap-bab34c10da4de8cf: BH Hospitals Financial Assistance Policy, effective 2026-01-01, fetched 2026-11-27 (stored)
-220016 BAYSTATE FRANKLIN MEDICAL CENTER: version 6 published -> version 7 published
+220016 BAYSTATE FRANKLIN MEDICAL CENTER: version 8 published -> version 9 published
   eligibility.discount_tiers: [{"min_fpl_exclusive": "150", "max_fpl_inclusive": "300", "discount_percent": 64, "applies_to": "gross_charges"}] (fills an empty field)
     before: empty
     after:  "151%-300% Baystate Medical Center 59%** || Baystate Franklin Medical Center 64%**" [fap-bab34c10da4de8cf]
     source fap-bab34c10da4de8cf: BH Hospitals Financial Assistance Policy, effective 2026-01-01, fetched 2026-11-27 (stored)
-220065 BAYSTATE NOBLE HOSPITAL: version 4 published -> version 5 published
+220065 BAYSTATE NOBLE HOSPITAL: version 6 published -> version 7 published
   eligibility.discount_tiers: [{"min_fpl_exclusive": "150", "max_fpl_inclusive": "300", "discount_percent": 64, "applies_to": "gross_charges"}] (fills an empty field)
     before: empty
     after:  "151%-300% Baystate Medical Center 59%** || Baystate Noble Hospital Corp. 64%**" [fap-bab34c10da4de8cf]
     source fap-bab34c10da4de8cf: BH Hospitals Financial Assistance Policy, effective 2026-01-01, fetched 2026-11-27 (stored)
-220030 BAYSTATE WING HOSPITAL: version 7 published -> version 8 published
+220030 BAYSTATE WING HOSPITAL: version 9 published -> version 10 published
   eligibility.discount_tiers: [{"min_fpl_exclusive": "150", "max_fpl_inclusive": "300", "discount_percent": 60, "applies_to": "gross_charges"}] (fills an empty field)
     before: empty
     after:  "151%-300% Baystate Medical Center 59%** || Baystate Wing Hospital Corp. 60%**" [fap-bab34c10da4de8cf]
@@ -100,9 +166,11 @@ sheets as published before the hold (v6, v6, v4 and v7) it printed:
 Dry run: nothing was written.
 ```
 
-Stop if any line says `REFUSED`, or if a `note:` line names `eligibility.discount_tiers`.
+Stop if any line says `REFUSED`, or if a `note:` line names `eligibility.discount_tiers`. If only
+some hospitals are approved so far, pass `--ccn` for those; the rest refuse with "its newest sheet
+is not published".
 
-## 4. Apply, then check
+Then apply, rerun, and check:
 
 ```sh
 cd /opt/waive && docker compose exec app waive atlas correct ma-baystate-tiers
@@ -110,33 +178,26 @@ cd /opt/waive && docker compose exec app waive atlas correct ma-baystate-tiers -
 cd /opt/waive && docker compose exec app waive atlas selfcheck --state MA
 ```
 
-Expect `Done.`. The rerun then prints `unchanged` for all four, and the self-check prints
-`0 failed`. Then check `/atlas/220077.json`: its band carries `"applies_to": "gross_charges"` and
-the `limit` sentence. The page shows the band, then "This discount applies to the hospital's full
-charges".
+- **Expected:** `Done.`; the rerun prints `unchanged` for all four; the self-check prints
+  `0 failed`. The new versions are published directly. No `person_check` waits on them, because
+  the corrections file is the check.
+- **Then look at `/atlas/220077.json`:** its band carries `"applies_to": "gross_charges"` and the
+  `limit` sentence. The page shows the band, then "This discount applies to the hospital's full
+  charges".
 
-## After a rebuild, including the scheduler's
+## After a rebuild
 
-The structurer does not yet read `applies_to`. A rebuild of one of these four sheets writes the
-band without it, or drops the band.
+The structurer does not yet read `applies_to`, so a rebuild writes the band without it, or drops
+it.
 
-**The VM's scheduler will rebuild them on its own.** Each Baystate hospital still has the
-replaced policy `fap-ed6455ab243320ff` linked at the same canto.com address. The first scheduled
-refresh (`atlas/refresh.py`) downloads that address, finds a different hash, stores the new copy
-and re-structures the sheet with the model.
-
-- **While the sheet is held,** that version is stored held.
-- **After this file is applied and the sheet released,** it would publish. A 59% band without its
-  limit would then tell an insured person "You likely get 59% off this bill".
-
-**Before applying,** the owner decides how to keep the scheduler off these four. Options:
-
-- take MA out of `WAIVE_SCHEDULER_STATES`;
-- turn the scheduler off;
-- wait until the structurer reads `applies_to` (PROGRESS 7.21).
-
-After any rebuild, dry-run this file again. `the field is no longer empty` means the rebuild wrote
-its own band: hold the sheet and ask.
+- **The scheduler:** Massachusetts is out of it now. If it comes back, each Baystate hospital's
+  replaced policy `fap-ed6455ab243320ff` shares the canto.com address with the new copy, so the
+  first refresh would see a changed hash and rebuild with the model.
+- **What protects the page:** with `WAIVE_REVIEW_REQUIRED_STATES=MA`, any rebuild (scheduler,
+  console, `rebuild`) is stored held with a `person_check` item. The page goes to the recheck
+  notice instead of publishing an unlimited band (tested).
+- **The second reader must not approve** a rebuilt version whose 151–300% band lacks the
+  full-charges limit. Ask instead: `correct` refuses a newest version that waits for a person.
 
 ## Where the self-check sits in a release
 
@@ -146,7 +207,7 @@ writes nothing.
 - **In CI:** `tests/unit/test_atlas_selfcheck.py` runs on every test run. It covers synthetic
   sheets, the 4-person mutation and, where `data/atlas` exists, every exported sheet.
 - **In a release:** run it after the image switch, before anything is announced. Run it again
-  after any command that publishes sheets (`correct`, `release`, `recheck --withdraw`, a
-  rebuild), and before `waive atlas export`.
+  after any command that publishes sheets (`correct`, `approve`, `release` outside
+  Massachusetts, `recheck --withdraw`, a rebuild), and before `waive atlas export`.
 - **If it fails:** a non-zero exit stops the release. Roll the image back, or hold the hospitals
   it names.

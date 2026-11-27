@@ -301,10 +301,23 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 - 2026-11-27 — **Discount band limits and the household self-check (PR open, not merged, not deployed)**. Branch `Fluffy-SHIBAINU/tier-scope`.
   - A discount band can say it applies to full charges only (`applies_to: gross_charges`, Baystate's Exhibit 1) or carry a condition in plain words (Mass General Brigham's medical-expense rows). The result, check and atlas pages, the JSON, the packet and `rules/explain.py` say the limit. No message promises such a band lowers what an insured person owes, and a bill showing an insurance payment adds that it likely does not. A band without the new fields dumps and answers as before.
-  - `waive atlas correct` can fill an empty field. `corrections-ma-baystate-tiers` (four hospitals; not Mercy) is prepared, not applied; the four are held, so it waits for the owner's call on release order (`docs/runbooks/atlas-baystate-tiers.md`).
+  - `waive atlas correct` can fill an empty field. `corrections-ma-baystate-tiers` (four hospitals; not Mercy) is prepared, not applied. The four are held; once the owner names a second reader the order is release, approve, correct (`docs/runbooks/atlas-baystate-tiers.md`).
   - `waive atlas selfcheck [--state XX] [--dir data/atlas]`: every published sheet at household sizes 1 to 8, around each of its own limits, against the HHS figure for that size. 1,251 exported sheets, 51,680 cases, 0 failed, 0.2 s.
   - Left for 7.21: the structurer and verifier do not read `applies_to` yet, and the Tender CSV has no limit column.
-  - Found: the VM scheduler will re-structure the four Baystate sheets on its own. Their replaced policy `fap-ed6455ab243320ff` shares the canto.com address with the new copy, so the first refresh sees a changed hash and rebuilds with the model, which drops `applies_to`. Keep them out of the scheduler before applying the file (runbook, "After a rebuild").
+  - Found: a refresh would re-structure the four Baystate sheets with the model, which drops `applies_to`. Their replaced policy `fap-ed6455ab243320ff` shares the canto.com address with the new copy, so the first refresh sees a changed hash. Massachusetts is now out of the scheduler, and under `WAIVE_REVIEW_REQUIRED_STATES=MA` such a rebuild is stored held for a person.
+  - Merged with main after PR #22. `tests/unit/test_atlas_baystate_guard.py` covers the band under review-required Massachusetts and the shipped rejected readings.
+
+- 2026-11-27 — **Rejected readings, set-website and the Massachusetts person's check deployed**. Branch `Fluffy-SHIBAINU/atlas-guard` (fd05a19) merged into main as PR #22 (f862891): `waive atlas set-website` sets a checked page as a hospital's website and the held notice links it; the thirteen old Massachusetts free-care readings ship as upheld findings (`record-findings --shipped`); in a state listed in `WAIVE_REVIEW_REQUIRED_STATES` a version a machine path would publish waits for `waive atlas approve --ccn ... --by ...` (`docs/runbooks/atlas-guard-2026-11-27.md`).
+  - **Image:** `waive:fd05a19`, with `WAIVE_REVIEW_REQUIRED_STATES=MA` added to `/opt/waive/.env`. Rollback: set `WAIVE_IMAGE` back to `waive:22e23f2`, remove the `WAIVE_REVIEW_REQUIRED_STATES` line, and `docker compose up -d app`.
+  - **Checks before:** the findings file's fingerprint matched the runbook; `review_required` printed `True` for MA and `False` for NY.
+  - **Mercy (220066):** `waive atlas set-website` ran after a dry run that matched.
+  - **Findings:** `waive atlas record-findings --shipped ma-2026-11-27` recorded 13.
+  - **Live checks:** Mercy's page shows the recheck notice, no percentage, and the link www.baystatehealth.org/mercy, which answers 200; published 1,447, unchanged.
+
+- 2026-11-27 — **Athol Memorial and Heywood held**. No new image.
+  - **Holds:** `waive atlas hold` run for 221303 (Athol Memorial) and 220095 (Heywood): published version 5 of each taken down. Reason: the value was not checked against the policy body, because the sites block automated reading.
+  - **Counts:** published 1,449 → 1,447; Massachusetts 16 published.
+
 - 2026-11-27 — **Massachusetts out of the scheduler; five more hospitals held** (owner's approval relayed 2026-11-27). No new image.
   - **Scheduler:** `WAIVE_SCHEDULER_STATES` in `/opt/waive/.env` changed from `CA,NY,TX,FL,PA,IL,OH,MA,NJ` to `CA,NY,TX,FL,PA,IL,OH,NJ`, then `docker compose up -d app` (image unchanged, `waive:22e23f2`).
   - **Holds:** `waive atlas hold` run for 220077, 220016, 220065, 220030 and 220008: published versions 6, 6, 4, 7 and 5 taken down.
