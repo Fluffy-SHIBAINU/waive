@@ -32,7 +32,7 @@ from waive.atlas.eve_refetch import (
     plan_refetch,
     run_refetch,
 )
-from waive.atlas.findings import load_findings, record_findings
+from waive.atlas.findings import finding_lines, findings_file, load_findings, record_findings
 from waive.atlas.holds import approve_sheet, hold, release
 from waive.atlas.metrics import atlas_metrics, national_report, write_national_report
 from waive.atlas.overlays import run_overlay
@@ -395,16 +395,24 @@ def atlas_record_findings(
         help="Upheld audit findings JSON (default WAIVE_AUDIT_FINDINGS, "
         "data/atlas-audit/_findings.json)",
     ),
+    shipped: str | None = typer.Option(
+        None, "--shipped", help="A findings file shipped with Waive instead: ma-2026-11-27"
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Print what would be recorded; write nothing"
+    ),
 ) -> None:
     """Keep the upheld audit findings with their hospitals: a resolved audit_finding item for
     each finding that is not already its hospital's newest on that field, so a rerun records
     nothing and a revised finding is recorded and wins. Every later
     verification of those sheets reads them (a build, `waive atlas recheck` and `--withdraw`, the
     admin's Confirm website), and rejects a field for as long as it quotes the words its finding
-    was upheld on. Run `waive atlas recheck --withdraw` next to take the fields off the sheets
-    now. No paid calls."""
+    was upheld on. Prints a line per finding first. Run `waive atlas recheck --withdraw` next to
+    take the fields off the sheets now. No paid calls."""
     settings = Settings()
-    path = file or settings.audit_findings
+    if file is not None and shipped is not None:
+        raise typer.BadParameter("give --file or --shipped, not both")
+    path = findings_file(shipped) if shipped else file or settings.audit_findings
     if not path.exists():
         typer.echo(f"no audit findings file at {path}; nothing recorded")
         raise typer.Exit(code=1)
@@ -415,8 +423,16 @@ def atlas_record_findings(
         typer.echo(f"cannot read the audit findings file {path}: {' '.join(str(error).split())}")
         raise typer.Exit(code=1) from None
     with session_scope(_engine(settings)) as session:
+        for line in finding_lines(session, findings):
+            typer.echo(line)
         recorded = record_findings(session, findings)
-    typer.echo(f"recorded {recorded} audit findings from {path}")
+        if dry_run:
+            session.rollback()
+    if dry_run:
+        typer.echo(f"would record {recorded} audit findings from {path}")
+        typer.echo("Dry run: nothing was written.")
+    else:
+        typer.echo(f"recorded {recorded} audit findings from {path}")
 
 
 @atlas_app.command("import-eve")

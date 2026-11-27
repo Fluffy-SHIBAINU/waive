@@ -23,6 +23,7 @@ import logging
 import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -142,6 +143,41 @@ def record_findings(session: Session, findings: Mapping[str, Mapping[str, Findin
             newest[field] = finding
             recorded += 1
     return recorded
+
+
+def findings_file(name: str) -> Path:
+    """The findings file shipped with Waive under `name` (ma-2026-11-27), so the file reviewed is
+    the one the server runs (the container image carries no data/ folder). Its entries also hold
+    the quote itself and the hospital's name, for whoever reviews it; `load_findings` reads only
+    the fields a finding has."""
+    return Path(str(resources.files("waive.atlas") / "data" / f"findings-{name}.json"))
+
+
+def finding_lines(session: Session, findings: Mapping[str, Mapping[str, Finding]]) -> list[str]:
+    """What `record_findings` would do with each finding, one line each, before it runs: recorded,
+    already recorded, or recorded over another finding on the same field, which then no longer
+    rejects anything (the newest finding per field wins)."""
+    lines = []
+    for ccn, by_field in findings.items():
+        hospital = repo.get_hospital(session, ccn)
+        label = f"{ccn} {hospital.name}" if hospital else f"{ccn} (not in the registry)"
+        newest = stored_findings(session, ccn)
+        for field, finding in by_field.items():
+            stored = newest.get(field)
+            if stored == finding:
+                what = "already recorded; unchanged"
+            elif stored is None:
+                what = "recorded"
+            elif stored.quote_sha256 == finding.quote_sha256:
+                what = "recorded; revises the finding stored on the same quote"
+            else:
+                what = (
+                    f"recorded; replaces the finding stored on quote {stored.quote_sha256[:12]}, "
+                    "which then rejects nothing"
+                )
+            effect = "holds the sheet" if finding.hold else "drops the field"
+            lines.append(f"{label}: {field}: {what}; {effect} while it quotes these words")
+    return lines
 
 
 def stored_findings(session: Session, ccn: str) -> dict[str, Finding]:
