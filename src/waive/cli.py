@@ -15,6 +15,12 @@ from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 from waive.ai.client import AIClient
 from waive.atlas import repo
+from waive.atlas.corrections import (
+    CorrectionRefused,
+    apply_corrections,
+    corrections_file,
+    load_corrections,
+)
 from waive.atlas.eve_import import load_decisions, set_eve_websites
 from waive.atlas.eve_refetch import (
     MISSING_SOURCES,
@@ -45,6 +51,7 @@ from waive.atlas.schedule import (
     run_once,
     scheduler_states,
 )
+from waive.atlas.scout import Downloader
 from waive.atlas.skiplist import EVE_SKIP, SKIP_LIST, file_skip_items, load_skip_list
 from waive.atlas.tavily_gateway import make_tavily_gateway
 from waive.atlas.website_confirm import (
@@ -841,6 +848,43 @@ def atlas_release(
             typer.echo(str(error))
             raise typer.Exit(1) from error
         typer.echo(line)
+        if dry_run:
+            session.rollback()
+    typer.echo("Dry run: nothing was written." if dry_run else "Done.")
+
+
+CORRECT_CCNS = typer.Option(None, "--ccn", help="Only this hospital; repeat for several")
+
+
+@atlas_app.command("correct")
+def atlas_correct(
+    name: str = typer.Argument(..., help="Corrections file shipped with Waive: ma-2026-11-27"),
+    ccns: list[str] | None = CORRECT_CCNS,
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print before and after; write nothing"),
+) -> None:
+    """Replace the quote and source under a published sheet's value, the value unchanged, as a
+    corrections file says (atlas/corrections.py). Each new quote must be in the stored source
+    word for word and pass `waive atlas recheck`; one transaction: a refused hospital changes
+    nothing. Downloads a policy the hospital does not have yet (free); no Tavily, no model."""
+    try:
+        corrections = load_corrections(corrections_file(name))
+    except (OSError, ValueError, KeyError) as error:
+        typer.echo(f"cannot read the corrections file {name}: {error}")
+        raise typer.Exit(1) from None
+    with httpx.Client(timeout=30.0) as http, session_scope(_engine(Settings())) as session:
+
+        def fetch(url: str, domain: str | None) -> str | None:
+            return Downloader(http, domain).text(url)
+
+        try:
+            lines = apply_corrections(session, corrections, datetime.now(UTC).date(), fetch, ccns)
+        except CorrectionRefused as refused:
+            for line in refused.lines:
+                typer.echo(line)
+            typer.echo("Refused: nothing was written.")
+            raise typer.Exit(1) from None
+        for line in lines:
+            typer.echo(line)
         if dry_run:
             session.rollback()
     typer.echo("Dry run: nothing was written." if dry_run else "Done.")

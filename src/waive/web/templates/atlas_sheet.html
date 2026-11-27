@@ -10,10 +10,10 @@
 <div class="card">
   <div class="row"><span>{{ path | label }}</span><strong>{% if path.endswith("_url") and (cited.value | string).startswith("http") %}<a href="{{ cited.value }}">{{ (cited.value | string).split("/")[2] }}</a>{% else %}{% for line in cited.value | plain(path) %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% endif %}</strong></div>
   {% if cited.quote %}<p class="quote">"{{ cited.quote }}"</p>{% endif %}
-  <p class="muted">{{ cited.layer.value }} · checked {{ cited.checked_on }}{% if source %} · {% if source.url %}<a href="{{ source.url }}">{{ source.title or source.url.split("/")[2] }}</a>{% else %}{{ source.title }}{% endif %}{% endif %}{% if cited.support_count %} · reported by {{ cited.support_count }} people{% endif %}</p>
+  <p class="muted">{{ cited.layer.value }} · checked {{ cited.checked_on }}{% if source %} · {% if source.url %}<a href="{{ source.url }}">{{ source.title or source.url.split("/")[2] }}</a>{% else %}{{ source.title }}{% endif %}{% if source.effective_date %} · in effect from {{ source.effective_date }}{% endif %}{% endif %}{% if cited.support_count %} · reported by {{ cited.support_count }} people{% endif %}</p>
 </div>
 {% endfor %}
 <h2>Sources</h2>
-{% for source in sheet.sources %}<p>{% if source.url %}<a href="{{ source.url }}">{{ source.title or source.url.split("/")[2] }}</a>{% else %}{{ source.title }}{% endif %}, fetched {{ source.fetched_on }}</p>{% endfor %}
+{% for source in sheet.sources %}<p>{% if source.url %}<a href="{{ source.url }}">{{ source.title or source.url.split("/")[2] }}</a>{% else %}{{ source.title }}{% endif %}, fetched {{ source.fetched_on }}{% if source.effective_date %}, in effect from {{ source.effective_date }}{% endif %}</p>{% endfor %}
 </div>
 {% endblock %}
