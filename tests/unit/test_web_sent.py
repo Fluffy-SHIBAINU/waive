@@ -56,7 +56,7 @@ def test_nothing_appears_before_the_application_is_prepared():
     assert "submission" not in sealed_of(client, links.case_id)[0]
 
 
-def test_both_pages_offer_the_step_with_its_note_and_a_labelled_date_set_to_today():
+def test_both_pages_offer_the_step_with_its_note_and_a_labelled_date_from_the_device():
     client, clock, _, base = prepared()
     clock["today"] = date(2026, 10, 9)
     for page in (client.get(f"{base}/form"), client.get(base)):
@@ -64,7 +64,11 @@ def test_both_pages_offer_the_step_with_its_note_and_a_labelled_date_set_to_toda
         assert step is not None
         assert NOTE in step
         assert '<label for="sent-on">I sent my application to the hospital on</label>' in step
-        assert re.search(r'<input id="sent-on" name="on" type="date" value="2026-10-09"', step)
+        # Never the server's date: the field is blank in the HTML and the page's script fills
+        # it from the device's own local date (not toISOString(), which is UTC).
+        assert re.search(r'<input id="sent-on" name="on" type="date" value=""', step)
+        assert "2026-10-09" not in step and "2026-10-10" not in step
+        assert "new Date()" in step and "getDate()" in step and "toISOString" not in step
         assert 'aria-describedby="sent-note"' in step
         assert "Save this date" in step and "Remove this date" not in step
         assert "Submitted" not in step and "Done" not in step
@@ -114,12 +118,20 @@ def test_recording_editing_and_removing_the_date():
     assert "have it signed, and send it" in client.get(base).text
 
 
+def test_tomorrow_in_utc_is_accepted_because_a_device_east_of_utc_is_already_there():
+    client, clock, links, base = prepared()
+    clock["today"] = date(2026, 10, 9)
+    saved = client.post(f"{base}/sent", data={"on": "2026-10-10"}, follow_redirects=False)
+    assert saved.status_code == 303
+    assert sealed_of(client, links.case_id)[0]["submission"]["on"] == "2026-10-10"
+
+
 def test_a_future_date_or_one_before_the_case_shows_a_plain_error_and_saves_nothing():
     client, clock, links, base = prepared()
     clock["today"] = date(2026, 10, 9)
     before = sealed_of(client, links.case_id)
     cases = [
-        ("form", "2026-10-10", "That day has not come yet. Please pick today or an earlier day."),
+        ("form", "2026-10-11", "That day has not come yet. Please pick today or an earlier day."),
         ("review", "2026-12-25", "That day has not come yet."),
         ("form", "2026-10-01", "That day is before this case was started on October 2, 2026."),
         ("review", "", "Please pick the day you sent it."),
@@ -130,7 +142,8 @@ def test_a_future_date_or_one_before_the_case_shows_a_plain_error_and_saves_noth
         step = step_of(page)
         assert words in step and 'role="alert"' in step, typed
         assert 'aria-describedby="sent-note sent-problem"' in step and "autofocus" in step
-        assert f'value="{typed}"' in step if typed else 'value="2026-10-09"' in step
+        assert f'value="{typed}"' in step
+        assert "<script>" not in step  # a refused field is shown as sent, never refilled
         title = "Your form and reminders" if back == "form" else "Check your details"
         assert f"<h1>{title}</h1>" in page.text, typed
         assert sealed_of(client, links.case_id) == before, typed

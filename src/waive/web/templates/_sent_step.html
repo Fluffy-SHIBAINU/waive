@@ -8,9 +8,22 @@
   <form method="post" action="{{ links.sent }}" class="stack">
     <input type="hidden" name="back" value="{{ back }}">
     <label for="sent-on">I sent my application to the hospital on</label>
-    <input id="sent-on" name="on" type="date" value="{{ sent_typed or (sent.on.isoformat() if sent else today) }}" aria-describedby="sent-note{% if sent_problem %} sent-problem{% endif %}"{% if sent_problem %} aria-invalid="true" autofocus{% endif %}>
+    <input id="sent-on" name="on" type="date" value="{{ sent_typed or (sent.on.isoformat() if sent else '') }}" aria-describedby="sent-note{% if sent_problem %} sent-problem{% endif %}"{% if sent_problem %} aria-invalid="true" autofocus{% endif %}>
     <button type="submit" class="btn">{% if sent %}Change the date{% else %}Save this date{% endif %}</button>
   </form>
+  {% if not sent and not sent_problem %}
+  {# The patient's own date from this device, in local time (toISOString() would be UTC). If this cannot run, the field stays blank: never the server's date. #}
+  <script>
+  (function () {
+    var field = document.getElementById("sent-on");
+    var now = new Date();
+    function two(n) { return (n < 10 ? "0" : "") + n; }
+    if (field && !field.value) {
+      field.value = now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate());
+    }
+  })();
+  </script>
+  {% endif %}
   {% if sent %}
   <form method="post" action="{{ links.unsent }}" class="stack">
     <input type="hidden" name="back" value="{{ back }}">

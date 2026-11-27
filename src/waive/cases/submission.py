@@ -9,7 +9,7 @@ Two kinds are kept apart. "reported" is the person's own word: the button only e
 "confirmed" is backed by evidence such as a redacted receipt, and only confirmed ones may count
 toward a pass line. Nothing writes "confirmed" yet."""
 
-from datetime import date
+from datetime import date, timedelta
 from enum import StrEnum
 from typing import NamedTuple
 
@@ -48,13 +48,14 @@ def load_submission(ctx: CaseContext, case_id: str) -> Submission | None:
 
 
 def sent_date(ctx: CaseContext, case_id: str, typed: str) -> date:
-    """The date from the form, or SentDateError: not a date, after today, or before the case was
-    started."""
+    """The date from the form, or SentDateError: not a date, later than tomorrow, or before the
+    case was started. The page fills the field with the patient's own local date, which can be a
+    day ahead of the server's UTC date, so tomorrow (UTC) is still allowed."""
     try:
         on = date.fromisoformat(typed.strip())
     except ValueError:
         raise SentDateError("Please pick the day you sent it.") from None
-    if on > ctx.today:
+    if on > ctx.today + timedelta(days=1):
         raise SentDateError("That day has not come yet. Please pick today or an earlier day.")
     started = get_row(ctx, case_id).created_at.date()
     if on < started:

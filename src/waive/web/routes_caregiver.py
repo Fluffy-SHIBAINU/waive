@@ -138,14 +138,6 @@ def start_from_link(
     return _start(request, state, ccn=chosen, source=CCN_LINK if source == CCN_LINK else None)
 
 
-def _sent_step(case: Step) -> dict:
-    """What the optional "I sent it" step needs on the form and check pages."""
-    return {
-        "sent": load_submission(case.ctx, case.case_id),
-        "today": case.ctx.today.isoformat(),
-    }
-
-
 def _review_page(case: Step, fix: bool = False, **extra) -> HTMLResponse:
     shown = case.view()
     found = repo.published_sheet(case.ctx.session, shown.ccn) if shown.ccn else None
@@ -162,7 +154,7 @@ def _review_page(case: Step, fix: bool = False, **extra) -> HTMLResponse:
         check_in=pending_check_in(case.ctx, case.case_id),
         triage_note=triage_for(case.ctx, case.case_id),
         keep=case.keep("review"),
-        **_sent_step(case),
+        sent=load_submission(case.ctx, case.case_id),
         **extra,
     )
 
@@ -233,7 +225,8 @@ def _form_page(case: Step, **extra):
         return case.to("review")
     # An ambulance bill has no letter from Waive: the page points to SHIP.
     packet = None if shown.next_step == "ship" else packet_data(shown, sheet, case.ctx.today)
-    return case.page("case_form.html", shown, packet=packet, **_sent_step(case), **extra)
+    sent = load_submission(case.ctx, case.case_id)
+    return case.page("case_form.html", shown, packet=packet, sent=sent, **extra)
 
 
 @router.get("/c/{token}/form", response_class=HTMLResponse)

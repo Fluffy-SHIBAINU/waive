@@ -66,7 +66,7 @@ def test_pressing_again_edits_the_date_and_remove_restores_the_case(ctx):  # noq
 @pytest.mark.parametrize(
     ("typed", "words"),
     [
-        ("2026-10-10", "has not come yet"),
+        ("2026-10-11", "has not come yet"),  # the server's UTC today plus two
         ("2026-10-01", "before this case was started on October 2, 2026"),
         ("", "Please pick the day"),
         ("next tuesday", "Please pick the day"),
@@ -84,9 +84,11 @@ def test_a_future_date_or_one_before_the_case_is_refused_and_nothing_saved(
     with pytest.raises(SentDateError, match=words):
         record_submission(ctx, case_id, typed)
     assert state(ctx, case_id) == before
-    # The bounds themselves are allowed: the day the case started, and today.
+    # The bounds themselves are allowed: the day the case started, today, and tomorrow (UTC),
+    # which is already today on a device east of UTC.
     assert record_submission(ctx, case_id, "2026-10-02").on == date(2026, 10, 2)
     assert record_submission(ctx, case_id, "2026-10-09").on == date(2026, 10, 9)
+    assert record_submission(ctx, case_id, "2026-10-10").on == date(2026, 10, 10)
 
 
 def test_check_ins_count_from_the_reported_date_and_return_without_it(ctx):  # noqa: F811
