@@ -205,3 +205,12 @@ def test_the_command_records_the_shipped_file_once_with_a_dry_run(monkeypatch, t
     both = CliRunner().invoke(app, [*command, "--file", "x.json"])
     assert both.exit_code == 2
     engine.dispose()
+
+
+def test_the_runbook_names_the_fingerprint_of_the_shipped_file():
+    import hashlib
+    from pathlib import Path
+
+    runbook = Path(__file__).parents[2] / "docs" / "runbooks" / "atlas-guard-2026-11-27.md"
+    fingerprint = hashlib.sha256(findings_file(NAME).read_bytes()).hexdigest()
+    assert f"`{fingerprint}`" in runbook.read_text(encoding="utf-8")
