@@ -1,7 +1,9 @@
 """Command-line entry point: `uv run waive ...`."""
 
 import getpass
+import json
 import socket
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -51,7 +53,10 @@ from waive.atlas.schedule import (
     run_once,
     scheduler_states,
 )
+from waive.atlas.schema import ProcedureSheet
 from waive.atlas.scout import Downloader
+from waive.atlas.selfcheck import SCOPE as SELFCHECK_SCOPE
+from waive.atlas.selfcheck import selfcheck
 from waive.atlas.skiplist import EVE_SKIP, SKIP_LIST, file_skip_items, load_skip_list
 from waive.atlas.tavily_gateway import make_tavily_gateway
 from waive.atlas.website_confirm import (
@@ -105,6 +110,8 @@ app = typer.Typer(no_args_is_help=True, help="Waive operations.")
 console = Console()
 # How much of a sheet's notes the withdraw table shows.
 NOTES_CHARS = 160
+# How many self-check failures are printed before the count.
+SELFCHECK_SHOWN = 20
 
 
 @app.callback()
@@ -384,6 +391,51 @@ def atlas_recheck(
             f"{'it' if one else 'them'}, then Confirm website or Wrong website in the admin "
             "console (/admin/review)"
         )
+
+
+@atlas_app.command("selfcheck")
+def atlas_selfcheck(
+    state: str | None = typer.Option(None, "--state", help="One state, or every state"),
+    directory: Path | None = typer.Option(  # noqa: B008
+        None, "--dir", help="Read the state exports here (data/atlas) instead of the database"
+    ),
+) -> None:
+    """Score every published sheet at household sizes 1 to 8, just below, at and just above each
+    of its own income limits, and fail when the evaluator's answer is not the sheet's own (wrong
+    band, or the wrong household size's poverty guideline). No paid calls, nothing written."""
+    started = time.perf_counter()
+    if directory is not None:
+        files = [directory / f"{state.lower()}.json"] if state else sorted(directory.glob("*.json"))
+        sheets = [
+            ProcedureSheet.model_validate(sheet)
+            for path in files
+            if path.exists()
+            for sheet in json.loads(path.read_text(encoding="utf-8"))["sheets"]
+        ]
+    else:
+        with session_scope(_engine(Settings())) as session:
+            sheets = [
+                found[0]
+                for hospital in repo.list_hospitals(session, state=state)
+                if (found := repo.published_sheet(session, hospital.ccn)) is not None
+            ]
+    report = selfcheck(sheets)
+    seconds = time.perf_counter() - started
+    typer.echo(SELFCHECK_SCOPE)
+    for failure in report.failures[:SELFCHECK_SHOWN]:
+        typer.echo(
+            f"FAIL {failure.ccn} household of {failure.size}: expected {failure.expected}, "
+            f"got {failure.got}"
+        )
+    if len(report.failures) > SELFCHECK_SHOWN:
+        typer.echo(f"... and {len(report.failures) - SELFCHECK_SHOWN} more")
+    typer.echo(
+        f"{report.sheets} published sheets, {report.cases} cases (household sizes 1 to 8), "
+        f"{len(report.failures)} failed, {seconds:.1f} s"
+    )
+    if not report.ok:
+        typer.echo("Self-check failed." if report.cases else "Self-check failed: nothing to check.")
+        raise typer.Exit(1)
 
 
 @atlas_app.command("record-findings")
