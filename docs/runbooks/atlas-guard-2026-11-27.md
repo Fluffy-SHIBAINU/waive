@@ -116,7 +116,8 @@ The person-run commands under this setting:
   The owner asked that no held sheet be released.
 - **`waive atlas correct`** keeps working. A person checked each new quote against the policy
   body, in the file the pull request reviewed, and the value stays. Its versions are published as
-  before.
+  before. A file that fills an empty field (`ma-baystate-tiers`) publishes a new value on that same
+  check, with no person's name recorded (`docs/runbooks/atlas-baystate-tiers.md`).
 
 ## 3. Mercy's website
 

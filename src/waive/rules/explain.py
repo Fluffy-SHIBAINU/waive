@@ -1,6 +1,6 @@
 """Plain-language messages for seniors and caregivers (spec sections 9 and 11)."""
 
-from waive.rules.eligibility import EligibilityResult, Tier
+from waive.rules.eligibility import INSURED_WARNING, EligibilityResult, Tier
 
 DISCLAIMER = "This is an estimate. The hospital makes the final decision."
 SHIP_PHONE = "1-877-839-2675"
@@ -51,6 +51,19 @@ def senior_message(
             f"{hospital_name} gives free care to people like you. "
             "We can fill in the form for you."
         )
+    if result.tier is Tier.DISCOUNT and result.limit:
+        # The band may not reduce what this person owes (full charges only, or a condition):
+        # never "off this bill", and the limit is said in the policy's own terms.
+        lines = [
+            f"{hospital_name} may give you a {result.discount_percent}% discount.",
+            result.limit,
+        ]
+        if INSURED_WARNING in result.warnings:
+            lines += [
+                "Your insurance paid part of this bill.",
+                "So this discount likely does not lower what you owe.",
+            ]
+        return " ".join([*lines, "We can fill in the form for you."])
     if result.tier is Tier.DISCOUNT:
         return (
             f"Good news. You likely get {result.discount_percent}% off this bill. "
@@ -80,7 +93,7 @@ def senior_message(
 def caregiver_summary(result: EligibilityResult, hospital_name: str) -> str:
     headline = {
         Tier.FREE: "Likely free care",
-        Tier.DISCOUNT: f"Likely {result.discount_percent}% discount",
+        Tier.DISCOUNT: f"{'Possible' if result.limit else 'Likely'} {result.discount_percent}% discount",
         Tier.ASSISTANCE: "Likely eligible for assistance",
         Tier.NOT_OWED: "Likely not owed at all (QMB or Medicaid cost-sharing protection)",
         Tier.NOT_COVERED: f"Likely not covered by {hospital_name}'s policy",

@@ -351,6 +351,8 @@ def _evaluate(ctx: CaseContext, row: CaseRow, sealed: dict[str, Any]) -> CaseVie
             annual_income=shown.annual_income,
             state=row.state,
             programs=programs,
+            # An insurance payment on the bill means insured; no payment proves nothing.
+            insured=True if bill and bill.insurance_paid and bill.insurance_paid > 0 else None,
         ),
     )
     if route is not None and route.reason is not None:
@@ -378,6 +380,9 @@ def _evaluate(ctx: CaseContext, row: CaseRow, sealed: dict[str, Any]) -> CaseVie
             "predicted_documents": [doc.value for doc in documents],
             "created_on": ctx.today.isoformat(),
         }
+        if result.limit:
+            # Full charges only, or a condition Waive cannot check: a denial is no slip (triage).
+            row.prediction["limited"] = True
         # An approved case that only now gets an income answer stays approved (review of 9.12).
         if row.status != "approved":
             row.status = "evaluated"

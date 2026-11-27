@@ -299,10 +299,35 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
+- 2026-11-27 — **Discount band limits and the household self-check deployed** (owner's approval relayed 2026-11-27). Branch `Fluffy-SHIBAINU/tier-scope`, PR #21, deployed from its head `6176452` before the pull request merged into main (main had moved to `178448f`, PR #23, and #21 conflicted only in this file): a discount band can say it applies to full charges only or carry a condition, every reader says the limit, `waive atlas correct` can fill an empty field, and `waive atlas selfcheck` scores every published sheet at household sizes 1 to 8 (`docs/runbooks/atlas-baystate-tiers.md`).
+  - **Image:** `waive:6176452`, built on the VM as before. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed. Rollback: set it back to `waive:aaf4fd2` and `docker compose up -d app`.
+  - **Self-check:** `waive atlas selfcheck` on the live database read 1,448 published sheets and 58,312 cases, 0 failed, in 2.2 s.
+  - **Live checks:** /healthz ok; home, /atlas and two published hospital pages answer 200; all ten held hospitals still show the recheck notice; /stats published 1,447, Massachusetts 16; `WAIVE_REVIEW_REQUIRED_STATES=MA` and the scheduler states unchanged; the running image carries both the sent-date step and the typed path.
+  - **No sheet changed:** the Baystate tier file was not applied; `approve` and `release` were not run.
+
+- 2026-11-27 — **Discount band limits and the household self-check (PR #21; deployed from this branch, entry above)**. Branch `Fluffy-SHIBAINU/tier-scope`, built on main with PR #20 (`waive:aaf4fd2`).
+  - A discount band can say it applies to full charges only (`applies_to: gross_charges`, Baystate's Exhibit 1) or carry a condition in plain words (Mass General Brigham's medical-expense rows). The result, check and atlas pages, the JSON, the packet and `rules/explain.py` say the limit. No message promises such a band lowers what an insured person owes, and a bill showing an insurance payment adds that it likely does not. A band without the new fields dumps and answers as before.
+  - `waive atlas correct` can fill an empty field. `corrections-ma-baystate-tiers` (four hospitals; not Mercy) is prepared, not applied. The four are held; once the owner names a second reader the order is release, approve, correct (`docs/runbooks/atlas-baystate-tiers.md`).
+  - `waive atlas selfcheck [--state XX] [--dir data/atlas]`: every published sheet at household sizes 1 to 8, around each of its own limits, against the HHS figure for that size. 1,251 exported sheets, 51,680 cases, 0 failed, 0.2 s.
+  - Left for 7.21: the structurer and verifier do not read `applies_to` yet, and the Tender CSV has no limit column.
+  - Found: a refresh would re-structure the four Baystate sheets with the model, which drops `applies_to`. Their replaced policy `fap-ed6455ab243320ff` shares the canto.com address with the new copy, so the first refresh sees a changed hash. Massachusetts is now out of the scheduler, and under `WAIVE_REVIEW_REQUIRED_STATES=MA` such a rebuild is stored held for a person.
+  - Merged with main after PR #22. `tests/unit/test_atlas_baystate_guard.py` covers the band under review-required Massachusetts and the shipped rejected readings.
+
 - 2026-11-27 — **"I sent my application to the hospital" step deployed** (owner's approval relayed 2026-11-27). Branch `Fluffy-SHIBAINU/sent-step` (b223b61) merged into main as PR #20 (aaf4fd2): an optional date on the full link's form and check pages, kept only in the sealed case (`submission = {on, basis, recorded_on}`, basis `reported`; `confirmed` counted apart, nothing writes it yet). The check-ins and the 14/30/45-day calendar events count from it; hospital deadlines and both deadline calendar events never move. The field is filled from the device's local date by the page (blank without script, never the server's date); the server accepts up to its UTC today plus one day. The limited link cannot record it.
   - **Image:** `waive:aaf4fd2` (main = the live `waive:fd05a19` from PR #22 plus PR #20), built on the VM from `git archive` in `/home/ubuntu/build-aaf4fd2` with the Dockerfile's two `--mount=type=cache` flags removed, as before. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed (every other line checked identical); the previous file is `/opt/waive/.env.before-aaf4fd2`. Rollback: set `WAIVE_IMAGE` back to `waive:fd05a19` (the line in that copy) and `docker compose up -d app`.
   - **Backup:** `/home/ubuntu/waive-before-sent-step-2026-11-27.dump` (36 MB, 18 tables), taken before the switch. No data command was run.
   - **Live checks:** app on `waive:aaf4fd2`, no errors in its log; /healthz, /, /start?ccn=220071, /atlas, /atlas/220071 and /stats all 200; /stats published 1,447, held 829, cases 6. A synthetic test case at the demo hospital (229999, typed bill, no model call) showed the step with the device's date, recorded it (the "Send it by" card went away), showed it on the check page, and was deleted (cases back to 6, its link 403).
+
+- 2026-11-27 — **Rejected readings, set-website and the Massachusetts person's check deployed**. Branch `Fluffy-SHIBAINU/atlas-guard` (fd05a19) merged into main as PR #22 (f862891): `waive atlas set-website` sets a checked page as a hospital's website and the held notice links it; the thirteen old Massachusetts free-care readings ship as upheld findings (`record-findings --shipped`); in a state listed in `WAIVE_REVIEW_REQUIRED_STATES` a version a machine path would publish waits for `waive atlas approve --ccn ... --by ...` (`docs/runbooks/atlas-guard-2026-11-27.md`).
+  - **Image:** `waive:fd05a19`, with `WAIVE_REVIEW_REQUIRED_STATES=MA` added to `/opt/waive/.env`. Rollback: set `WAIVE_IMAGE` back to `waive:22e23f2`, remove the `WAIVE_REVIEW_REQUIRED_STATES` line, and `docker compose up -d app`.
+  - **Checks:** the findings file's fingerprint matched the runbook; `review_required` printed `True` for MA and `False` for NY.
+  - **Mercy (220066):** `waive atlas set-website` ran after a dry run that matched.
+  - **Findings:** `waive atlas record-findings --shipped ma-2026-11-27` recorded 13.
+  - **Live checks:** Mercy's page shows the recheck notice, no percentage, and the link www.baystatehealth.org/mercy, which answers 200; published 1,447, unchanged.
+
+- 2026-11-27 — **Athol Memorial and Heywood held**.
+  - **Holds:** `waive atlas hold` run for 221303 (Athol Memorial) and 220095 (Heywood): published version 5 of each taken down. Reason: the value was not checked against the policy body, because the sites block automated reading.
+  - **Counts:** published 1,449 → 1,447; Massachusetts 16 published.
 
 - 2026-11-27 — **Massachusetts out of the scheduler; five more hospitals held** (owner's approval relayed 2026-11-27). No new image.
   - **Scheduler:** `WAIVE_SCHEDULER_STATES` in `/opt/waive/.env` changed from `CA,NY,TX,FL,PA,IL,OH,MA,NJ` to `CA,NY,TX,FL,PA,IL,OH,NJ`, then `docker compose up -d app` (image unchanged, `waive:22e23f2`).

@@ -84,7 +84,8 @@ def income_rule(sheet: ProcedureSheet | None) -> str:
         parts.append(f"free care to {rules.free_care_max_fpl.value}%")
     if rules.discount_tiers is not None and rules.discount_tiers.value:
         top = max(tier.max_fpl_inclusive for tier in rules.discount_tiers.value)
-        parts.append(f"discounts to {top}%")
+        limited = any(tier.limit for tier in rules.discount_tiers.value)
+        parts.append(f"discounts to {top}%" + (" (some limited: see the sheet)" if limited else ""))
     if rules.assistance_ceiling_fpl is not None:
         parts.append(f"assistance to {rules.assistance_ceiling_fpl.value}%")
     return ", ".join(parts) or "no income rule"

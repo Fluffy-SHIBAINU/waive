@@ -72,6 +72,11 @@ ASSISTANCE_DENIED_HELP = (
     "much. Ask the hospital in writing why it said no, and whether it will look again."
 )
 
+LIMITED_DENIED_HELP = (
+    "The policy's discount applies only to the hospital's full charges, or only under a "
+    "condition. Ask the hospital in writing which charges it counted and why it said no."
+)
+
 APPEAL_TEXT = (
     "Appeal draft. To the Financial Assistance Office of {hospital}: on {decision_date} you denied "
     "or reduced the attached application. Your published financial assistance policy (version "
@@ -128,6 +133,14 @@ def triage(
     if decision is Decision.DENIED and reasons and reasons <= CASE_ISSUE_REASONS:
         ordered = sorted(reasons, key=list(DenialReason).index)
         help_text = " ".join(HELP_TEXT[reason] for reason in ordered)
+        return TriageResult(
+            Triage.CASE_ISSUE, matched=None, new_documents=new_docs, help_text=help_text
+        )
+    if decision is Decision.DENIED and prediction.get("limited"):
+        # The band covers full charges only or needs a condition: the policy may give this bill
+        # nothing, so a refusal contradicts no promise (no slip, re-scout or appeal).
+        ordered = sorted(reasons & CASE_ISSUE_REASONS, key=list(DenialReason).index)
+        help_text = " ".join([*(HELP_TEXT[reason] for reason in ordered), LIMITED_DENIED_HELP])
         return TriageResult(
             Triage.CASE_ISSUE, matched=None, new_documents=new_docs, help_text=help_text
         )
