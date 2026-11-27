@@ -197,15 +197,20 @@ class CheckIn:
     text: str
 
 
-def due_check_in(today: date, since: date, answered: tuple[int, ...]) -> CheckIn | None:
-    """The latest scheduled check-in whose day has passed and that has not been answered."""
+def due_check_in(
+    today: date, since: date, answered: tuple[int, ...], *, sent: bool = False
+) -> CheckIn | None:
+    """The latest scheduled check-in whose day has passed and that has not been answered.
+    `since` is the day the application was sent when the person told us (`sent`), else the day
+    it was prepared."""
     elapsed = (today - since).days
     due = [day for day in CHECK_IN_DAYS if day <= elapsed and day not in answered]
     if not due:
         return None
+    what = "you sent the application" if sent else "we prepared the application"
     return CheckIn(
         max(due),
-        f"It has been {elapsed} days since we prepared the application. Has the hospital "
+        f"It has been {elapsed} days since {what}. Has the hospital "
         "answered? Add a photo of the letter in the section below, or tell us there is no answer yet.",
     )
 
@@ -214,7 +219,10 @@ def pending_check_in(ctx: CaseContext, case_id: str) -> CheckIn | None:
     row = get_row(ctx, case_id)
     if row.status != "approved" or row.outcome is not None or row.prediction is None:
         return None
-    answered = tuple(int(day) for day in load_sealed(ctx, row).get("check_ins", {}))
+    sealed = load_sealed(ctx, row)
+    answered = tuple(int(day) for day in sealed.get("check_ins", {}))
+    if sent := sealed.get("submission"):
+        return due_check_in(ctx.today, date.fromisoformat(sent["on"]), answered, sent=True)
     return due_check_in(ctx.today, date.fromisoformat(row.prediction["created_on"]), answered)
 
 

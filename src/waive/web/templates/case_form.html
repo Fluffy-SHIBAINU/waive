@@ -46,7 +46,7 @@
 </ul>
 {% else %}
 <h1>Your form and reminders</h1>
-<p class="big">Your form is ready. Print it, sign it, and send it to the hospital.</p>
+<p class="big">Your form is ready.{% if not sent %} Print it, sign it, and send it to the hospital.{% endif %}</p>
 <p><a href="{{ links.packet }}" class="btn primary">Download the packet (PDF)</a></p>
 <p class="muted">The packet has a letter to the hospital, your details and a list of what to put with it.</p>
 
@@ -69,13 +69,14 @@
 
 {% if case.next_step == "fap" %}
 <h2>Reminders</h2>
-{% if case.deadlines %}
+{% if case.deadlines and not sent %}
 <div class="card">
   <div class="row"><span>Send it by</span><strong>{{ long_date(case.deadlines.application_deadline) }}</strong></div>
   {% if not case.deadlines.anchor_confirmed %}<p class="muted">Counted from this bill's date. If an earlier bill came for this visit, the real date is earlier.</p>{% endif %}
 </div>
 {% endif %}
 <p><a href="{{ links.reminders }}" class="btn">Add reminders to my calendar</a></p>
+{% with back="form" %}{% include "_sent_step.html" %}{% endwith %}
 {% endif %}
 
 <h2>Did {{ "they" if case.next_step in ("payee_request", "ship") else "the hospital" }} answer?</h2>

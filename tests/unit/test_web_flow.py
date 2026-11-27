@@ -165,6 +165,8 @@ def test_the_limited_link_is_refused_on_everything_but_photos_and_the_result():
         "relink": client.post(f"/c/{limited}/relink"),
         "outcome": client.post(f"/c/{limited}/outcome", data={"decision": "approved"}),
         "check-in": client.post(f"/c/{limited}/check-in", data={"day": "14"}),
+        "sent": client.post(f"/c/{limited}/sent", data={"on": "2026-10-02"}),
+        "sent remove": client.post(f"/c/{limited}/sent/remove"),
         "paper": client.post(f"/c/{limited}/paper", files=photo()),
         # The steps under the full link's address belong to the full link too.
         "bill page": client.get(f"/c/{limited}/bill"),
