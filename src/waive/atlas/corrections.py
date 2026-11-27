@@ -1,4 +1,5 @@
-"""Corrections of a published sheet's quote and source, value unchanged (`waive atlas correct`;
+"""Corrections of a published sheet's quote and source, value unchanged, or of an empty field
+(`waive atlas correct`;
 docs/runbooks/atlas-quote-corrections-2026-11-27.md).
 
 A check against a hospital's policy body can find the right number under a sentence that does not
@@ -412,8 +413,9 @@ def apply_corrections(
             continue
         corrected = _correct_hospital(run, hospital, group, lines)
         if corrected is not None:
-            # A person checked the new quote against the policy body (the file under review), and
-            # the value stays: no person's check waits for it (repo.needs_person_check).
+            # A person checked the new quote against the policy body (the file under review), so
+            # no person's check waits for it (repo.needs_person_check). A filled field's new value
+            # goes live on that check alone, with no name recorded (atlas-baystate-tiers.md).
             repo.add_sheet_version(session, *corrected, checked_by=CHECKED_BY)
             written[ccn] = {correction.field for correction in group}
     after = {entry.ccn: entry for state in states for entry in recheck_sheets(session, state)}

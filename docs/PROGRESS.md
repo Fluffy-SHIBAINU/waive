@@ -309,12 +309,12 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 - 2026-11-27 — **Rejected readings, set-website and the Massachusetts person's check deployed**. Branch `Fluffy-SHIBAINU/atlas-guard` (fd05a19) merged into main as PR #22 (f862891): `waive atlas set-website` sets a checked page as a hospital's website and the held notice links it; the thirteen old Massachusetts free-care readings ship as upheld findings (`record-findings --shipped`); in a state listed in `WAIVE_REVIEW_REQUIRED_STATES` a version a machine path would publish waits for `waive atlas approve --ccn ... --by ...` (`docs/runbooks/atlas-guard-2026-11-27.md`).
   - **Image:** `waive:fd05a19`, with `WAIVE_REVIEW_REQUIRED_STATES=MA` added to `/opt/waive/.env`. Rollback: set `WAIVE_IMAGE` back to `waive:22e23f2`, remove the `WAIVE_REVIEW_REQUIRED_STATES` line, and `docker compose up -d app`.
-  - **Checks before:** the findings file's fingerprint matched the runbook; `review_required` printed `True` for MA and `False` for NY.
+  - **Checks:** the findings file's fingerprint matched the runbook; `review_required` printed `True` for MA and `False` for NY.
   - **Mercy (220066):** `waive atlas set-website` ran after a dry run that matched.
   - **Findings:** `waive atlas record-findings --shipped ma-2026-11-27` recorded 13.
   - **Live checks:** Mercy's page shows the recheck notice, no percentage, and the link www.baystatehealth.org/mercy, which answers 200; published 1,447, unchanged.
 
-- 2026-11-27 — **Athol Memorial and Heywood held**. No new image.
+- 2026-11-27 — **Athol Memorial and Heywood held**.
   - **Holds:** `waive atlas hold` run for 221303 (Athol Memorial) and 220095 (Heywood): published version 5 of each taken down. Reason: the value was not checked against the policy body, because the sites block automated reading.
   - **Counts:** published 1,449 → 1,447; Massachusetts 16 published.
 

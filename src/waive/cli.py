@@ -977,8 +977,8 @@ def atlas_correct(
     ccns: list[str] | None = CORRECT_CCNS,
     dry_run: bool = typer.Option(False, "--dry-run", help="Print before and after; write nothing"),
 ) -> None:
-    """Replace the quote and source under a published sheet's value, the value unchanged, as a
-    corrections file says (atlas/corrections.py). Each new quote must be in the stored source
+    """Replace the quote and source under a published sheet's value, the value unchanged, or fill
+    an empty field, as a corrections file says (atlas/corrections.py). Each new quote must be in the stored source
     word for word and pass `waive atlas recheck`; one transaction: a refused hospital changes
     nothing. Downloads a policy the hospital does not have yet (free); no Tavily, no model."""
     try:

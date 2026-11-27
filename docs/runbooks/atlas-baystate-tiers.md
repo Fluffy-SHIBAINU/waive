@@ -63,9 +63,14 @@ So, for each of the four:
 Correct cannot run first: it refuses at both earlier steps. Between steps 2 and 3, each sheet is
 live without the band, which is the state before the hold, and the page shows free care to 150%.
 
-- **Before approving,** the second reader also reads this file's dry run (step 3 below), so one
-  person has checked both what goes live and the band that follows. Then run approve and correct
-  back to back.
+- **Before approving,** the second reader also checks the band that follows. The server's dry run
+  of this file refuses until approve has run ("its newest sheet is not published"). So the reader
+  checks the expected output printed in step 5, and the file's four quotes against Exhibit 1. Then
+  run approve and correct back to back.
+- **What the second reader's name covers:** it is recorded on the approve only. The band itself
+  goes live through `correct`, on the corrections file's check
+  (`a corrections file checked against the policy body`), with no approve of its own and no
+  person's name. This is the owner's to accept.
 - **Not built:** a way to correct the waiting copy so approve publishes it with the band, with no
   gap. It needs the owner's ruling.
 
@@ -121,7 +126,9 @@ The pages keep the recheck notice.
 
 The second reader opens `/admin/sheets/<CCN>` and compares the waiting version with the policy
 text: free care to 150% under `0%-150% 100% 100%`, BH Hospitals Financial Assistance Policy,
-Exhibit 1. They also read the dry run of step 5. Then, one hospital at a time:
+Exhibit 1. They also check the expected output of step 5 and the four quotes in the table above
+against Exhibit 1; the server's dry run of step 5 refuses until this step is done. Then, one
+hospital at a time:
 
 ```sh
 cd /opt/waive && docker compose exec app waive atlas approve --ccn 220077 --by "<second reader>" --dry-run
