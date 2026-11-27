@@ -107,7 +107,7 @@ def reported_documents(
 
 def publish_reported(session: Session, ccn: str, today: date) -> SheetRow | None:
     """A new sheet version when the reported documents changed; None otherwise."""
-    found = repo.latest_sheet(session, ccn)
+    found = repo.intended_sheet(session, ccn)
     if found is None:
         return None
     sheet, _ = found

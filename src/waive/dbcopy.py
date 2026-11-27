@@ -53,6 +53,7 @@ COPIED_TABLES = frozenset(
         "hospital_sources",
         "sheets",
         "review_items",
+        "atlas_holds",
         "contributions",
         "reported_evidence",
         # Phase 10: the hospital ledger, derived from public federal files; public like the atlas.
@@ -81,6 +82,11 @@ class UnclassifiedTable(RuntimeError):
 
 class TargetNotEmpty(RuntimeError):
     """The target already has an atlas; replacing it has to be asked for."""
+
+
+class HospitalsOnHold(RuntimeError):
+    """The target holds hospitals (`waive atlas hold`); replacing its atlas would publish their
+    sheets again, so they are released there first."""
 
 
 @dataclass(frozen=True)
@@ -306,6 +312,14 @@ def copy_database(
         hospitals = _count(write, by_name["hospitals"]) if "hospitals" in present else 0
         if hospitals and not replace:
             raise TargetNotEmpty(f"the target already has {hospitals} hospital(s)")
+        holds = by_name["atlas_holds"]
+        if "atlas_holds" in present and (
+            held := sorted(write.scalars(select(holds.c.ccn).where(holds.c.released_at.is_(None))))
+        ):
+            raise HospitalsOnHold(
+                f"the target has {len(held)} hospital(s) on hold: {', '.join(held[:20])}; "
+                "release them there first (waive atlas release)"
+            )
         events, origin = _ledger_events(read), SOURCE_DATABASE
         if not events and ledger_path is not None and ledger_path.exists():
             events, origin = read_ledger(ledger_path), str(ledger_path)
@@ -846,7 +860,14 @@ def _plan_states(
             websites.append(found)
         if skip:
             skipped.add(row["ccn"])
-    changes = tuple(change for change in websites if not change.reason)
+    # A hospital on hold there (`waive atlas hold`) keeps its rows: a copy would publish it again.
+    holds = tables["atlas_holds"]
+    for chunk in _chunks(ccns):
+        open_holds = holds.c.released_at.is_(None) & holds.c.ccn.in_(chunk)
+        skipped.update(write.scalars(select(holds.c.ccn).where(open_holds)))
+    changes = tuple(
+        change for change in websites if not change.reason and change.ccn not in skipped
+    )
     by_ccn = {row["ccn"]: row for row in source_hospitals}
     updates = [
         {"ccn": change.ccn, "updated_at": by_ccn[change.ccn]["updated_at"]}

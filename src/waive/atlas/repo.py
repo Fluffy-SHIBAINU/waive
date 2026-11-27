@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from waive.atlas.schema import HospitalRef, ProcedureSheet, SheetStatus, SourceDoc
-from waive.db import HospitalRow, ReviewItemRow, SheetRow, SourceDocRow
+from waive.db import AtlasHoldRow, HospitalRow, ReviewItemRow, SheetRow, SourceDocRow
 
 HOSPITAL_FIELDS = (
     "name",
@@ -166,9 +166,34 @@ def published_sheet(session: Session, ccn: str) -> tuple[ProcedureSheet, SheetRo
     return found
 
 
+def open_hold(session: Session, ccn: str) -> AtlasHoldRow | None:
+    """The hospital's hold from `waive atlas hold` while it lasts, else None (atlas/holds.py)."""
+    query = select(AtlasHoldRow).where(AtlasHoldRow.ccn == ccn, AtlasHoldRow.released_at.is_(None))
+    return session.scalars(query.order_by(AtlasHoldRow.id.desc()).limit(1)).first()
+
+
+def intended_sheet(session: Session, ccn: str) -> tuple[ProcedureSheet, SheetRow] | None:
+    """`latest_sheet` for writers that carry the newest version forward with its status (an
+    overlay, the reported documents, `recheck --withdraw`): a version a hold kept from being
+    published reads as published, so their next version is blocked too, not taken for one the
+    pipeline held, and release can publish it."""
+    found = latest_sheet(session, ccn)
+    hold = open_hold(session, ccn)
+    if found is not None and hold is not None and hold.blocked_version == found[1].version:
+        return found[0].model_copy(update={"status": SheetStatus.PUBLISHED}), found[1]
+    return found
+
+
 def add_sheet_version(
     session: Session, sheet: ProcedureSheet, diff: dict[str, Any] | None
 ) -> SheetRow:
+    """Every sheet version is written here. A hospital on hold never gets a published one: it is
+    stored held and the hold notes it as blocked, whichever path wrote it (a build, a refresh, a
+    rebuild, an import, publish-reported, the admin console)."""
+    hold = open_hold(session, sheet.hospital.ccn)
+    blocked = hold is not None and sheet.status is SheetStatus.PUBLISHED
+    if blocked:
+        sheet = sheet.model_copy(update={"status": SheetStatus.HELD})
     row = SheetRow(
         ccn=sheet.hospital.ccn,
         version=sheet.version,
@@ -178,6 +203,8 @@ def add_sheet_version(
     )
     session.add(row)
     session.flush()
+    if hold is not None:
+        hold.blocked_version = row.version if blocked else None
     return row
 
 
