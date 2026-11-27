@@ -2,12 +2,17 @@
 {% block title %}Two quick questions{% endblock %}
 {% block content %}
 <h1>How many people live in your home, counting you?</h1>
+{% if dropped_account %}<p class="card big">We did not keep the account number you typed because it has nine digits, like a Social Security number. You can write it on the form yourself.</p>{% endif %}
+{% if problem %}<p class="card big">{{ problem }}</p>{% endif %}
 <form method="post" action="{{ links.household }}" class="stack">
-  <div class="choices">
-    {% for n in [1, 2, 3, 4] %}
-    <label class="btn"><input type="radio" name="size" value="{{ n }}" {% if n == 1 %}checked{% endif %}> {{ n }}{% if n == 4 %} or more{% endif %}</label>
+  <div class="choices count">
+    {% for n in range(1, 9) %}
+    <label class="btn"><input type="radio" name="size" value="{{ n }}" {% if n == 1 %}checked{% endif %}> {{ n }}</label>
     {% endfor %}
+    <label class="btn wide"><input type="radio" name="size" value="more"> More than 8</label>
   </div>
+  <label for="more">More than 8? Type how many people</label>
+  <input id="more" name="more" type="number" inputmode="numeric" min="9" max="20">
   <h2>Do you have {{ card }} or a QMB card?</h2>
   <p class="muted">{{ card }} is Medicaid in your state. QMB means Qualified Medicare Beneficiary; it is printed on some Medicaid cards.</p>
   <div class="choices">

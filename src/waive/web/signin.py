@@ -30,7 +30,7 @@ SESSION_SECONDS = int(sessions.LIFETIME.total_seconds())
 # How far a case got, in the words the history shows (never the status column's own).
 STATUS_WORDS = {
     "new": "Waiting for a photo of the bill",
-    "bill_read": "Bill read. Check what we read.",
+    "bill_read": "Bill read. Check your details.",
     "confirmed": "Some questions are left",
     "evaluated": "Result ready. Next: make your form.",
     "approved": "Form ready to print and send",

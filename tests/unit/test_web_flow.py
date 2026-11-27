@@ -134,7 +134,7 @@ def test_a_step_that_cannot_finish_under_the_full_link_points_at_the_check_page_
     assert unread.status_code == 200
     assert "helper" not in unread.text.lower()
     assert "could not read" in unread.text.lower()
-    assert f'href="{base}"' in unread.text and "Check what we read" in unread.text
+    assert f'href="{base}"' in unread.text and "Check your details" in unread.text
     assert f'href="{base}/bill"' in unread.text  # start again with a new photo
     # Nothing was read, so there is no result yet: the result step says so the same way.
     unfinished = client.get(f"{base}/result")
@@ -206,7 +206,7 @@ def test_the_limited_link_keeps_its_own_pages_without_the_full_links_controls():
         assert page.status_code == 200, page.url
         assert "/c/" not in page.text, page.url
         assert links.caregiver_token not in page.text, page.url
-        for control in ("Check what we read", "Approve", "Delete", "No, fix it"):
+        for control in ("Check your details", "Approve", "Delete", "No, fix it"):
             assert control not in page.text, (page.url, control)
     assert "Something is wrong" in pages[2].text  # the read-back keeps its own second button
     assert "Your helper will check this" in pages[-1].text
@@ -264,13 +264,13 @@ def test_result_then_check_then_approve_then_the_form_in_that_order():
     client, links = seeded_client()
     base, result = to_full_result(client, links)
     # Screen 6 to 7: one big button, and the hospital's own rule quoted under the answer.
-    assert f'<a href="{base}" class="btn primary">Check what we read</a>' in result.text
+    assert f'<a href="{base}" class="btn primary">Check your details</a>' in result.text
     assert result.text.count('class="btn primary"') == 1
     assert "at or below 250% of the Federal Poverty Guidelines" in result.text
     assert "helper" not in result.text.lower()
 
     check = client.get(base)
-    assert check.status_code == 200 and "<h1>Check what we read</h1>" in check.text
+    assert check.status_code == 200 and "<h1>Check your details</h1>" in check.text
     for read in (
         "ST. EXAMPLE MEDICAL CENTER",
         "$1,850.00",
@@ -313,7 +313,7 @@ def test_fix_something_returns_to_the_check_page_with_the_new_values():
     )
     assert fixed.status_code == 303 and fixed.headers["location"] == base
     check = client.get(base).text
-    assert "<h1>Check what we read</h1>" in check
+    assert "<h1>Check your details</h1>" in check
     assert "$900.00" in check and "$1,850.00" not in check
     assert "$90,000.00" in check and "Likely free care" not in check
     assert "Looks right, make my form" in check
@@ -343,7 +343,7 @@ def test_approving_too_early_or_twice_changes_nothing():
     assert f'<a href="{base}/form" class="btn primary">Your form and reminders</a>' in check
     result = client.get(f"{base}/result").text
     assert f'<a href="{base}/form" class="btn primary">Your form and reminders</a>' in result
-    assert "Check what we read" not in result
+    assert "Check your details" not in result
 
 
 def test_the_check_page_asks_for_what_is_still_missing_before_the_form():
@@ -375,7 +375,7 @@ def test_the_limited_link_never_sees_the_check_or_form_steps():
     after = client.get(f"{limited}/result").text
     for page in (before, after):
         assert "may not have to pay this bill" in page and "Your helper will check this" in page
-        assert "Check what we read" not in page and "Your form and reminders" not in page
+        assert "Check your details" not in page and "Your form and reminders" not in page
         assert "/c/" not in page and "Federal Poverty Guidelines" not in page
     assert client.get(f"/c/{links.senior_token}/form").status_code == 403
 

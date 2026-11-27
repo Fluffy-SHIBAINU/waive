@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from waive.atlas import repo
 from waive.auth.accounts import link_case
+from waive.cases.extract import drop_ssn
 from waive.cases.packet import build_packet, packet_data
 from waive.cases.reminders import build_ics, reminder_events
 from waive.cases.service import (
@@ -34,7 +35,14 @@ from waive.learning.outcomes import (
 from waive.learning.triage import record_outcome, triage_for
 from waive.web.deps import deps_of, render
 from waive.web.limits import client_key
-from waive.web.routes_senior import flow_links, long_date, opened, shown_links, to_decimal
+from waive.web.routes_senior import (
+    flow_links,
+    long_date,
+    opened,
+    shown_links,
+    to_decimal,
+    typed_amount,
+)
 from waive.web.signin import from_this_site, home_page, signed_in
 
 router = APIRouter()
@@ -125,7 +133,7 @@ def start_from_link(
 
 @router.get("/c/{token}", response_class=HTMLResponse)
 def caregiver_review(request: Request, token: str, fix: str = "") -> HTMLResponse:
-    """The "Check what we read" page: the step after the result, and what the full link itself
+    """The "Check your details" page: the step after the result, and what the full link itself
     opens. `fix` opens the correction form (the read-back's "No, fix it" lands here)."""
     with opened(request, token) as case:
         shown = case.view()
@@ -164,6 +172,8 @@ def caregiver_correct(
         ctx = deps.context(session)
         row = authorize(ctx, token, "caregiver")
         corrections: dict = {}
+        # Typed values shaped like a Social Security number are dropped, never saved.
+        amount_due, annual_income = typed_amount(amount_due), typed_amount(annual_income)
         amount = to_decimal(amount_due)
         if amount is not None:
             corrections["amount_due"] = str(amount)
@@ -177,7 +187,7 @@ def caregiver_correct(
             corrections["is_first_statement"] = True
         # The caregiver may re-correct and re-approve; the senior link may not (see _unlocked).
         confirm_bill(ctx, row.id, corrections, ccn=hospital_ccn or None, allow_approved=True)
-        chosen = tuple(p.strip() for p in programs.split(",") if p.strip())
+        chosen = tuple(p.strip() for p in programs.split(",") if drop_ssn(p.strip()))
         set_household(ctx, row.id, size, to_decimal(annual_income), chosen, allow_approved=True)
     return RedirectResponse(caregiver_links(token)["review"], status_code=303)
 

@@ -7,11 +7,16 @@
 <p class="muted">This case is for {{ case.hospital_name }}.</p>
 {%- endif %}
 <p class="big">Lay the bill flat. Take a photo of the whole page.</p>
+<p class="big">Cover any Social Security number before you take the photo.</p>
 <form method="post" action="{{ links.bill }}" enctype="multipart/form-data" class="stack" data-photo-form>
   <input id="photo" class="visually-hidden" type="file" name="photo" accept="image/*" capture="environment" required>
   <label for="photo" class="btn primary" data-photo-button>Take a photo of the bill</label>
   <p class="card big" data-photo-wait hidden>Reading your bill. This can take up to a minute. Please wait.</p>
   <noscript><button type="submit" class="btn">Send the photo</button></noscript>
+  {% if full %}
+  <h2>Rather not send a photo?</h2>
+  <p><a href="{{ links.type }}" class="btn">Type it in instead</a></p>
+  {% endif %}
 </form>
 <p class="muted">Your photo is sent to an AI reading service so the bill can be read. Waive does not keep the photo. It keeps what was read, encrypted, with your case. You can delete your case at any time.</p>
 {% endblock %}

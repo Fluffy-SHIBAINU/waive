@@ -11,6 +11,7 @@ from waive.ai.client import AIClient
 from waive.atlas import repo
 from waive.atlas.pipeline import BuildResult, build_hospital
 from waive.atlas.schema import SourceDoc, SourceKind
+from waive.cases.extract import SSN_SHAPE
 from waive.db import ContributionRow
 from waive.learning.classify import PUBLIC_CLASSES, PhotoClass
 from waive.learning.hashing import case_hash
@@ -21,7 +22,7 @@ MIN_TEXT_CHARS = 200
 # numbers are public and must pass, so there is no street-address pattern here: addresses of
 # people are caught by the vision model's personal_info flag (prompt rule 2 in classify.py).
 PERSONAL_PATTERNS: dict[str, re.Pattern[str]] = {
-    "ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
+    "ssn": SSN_SHAPE,
     "account_number": re.compile(
         r"\b(?:acct|account|mrn|guarantor)\b[^\n]{0,20}?\d{5,}", re.IGNORECASE
     ),

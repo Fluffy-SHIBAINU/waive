@@ -1,9 +1,29 @@
 {% extends "base.html" %}
 {% block title %}Your income{% endblock %}
 {% block content %}
+{% if full and case.typed %}
+{#- The bill was typed in: the income is typed too, and no letter photo is asked for. #}
+<h1>How much money does your home get?</h1>
+{% if problem %}<p class="card big">{{ problem }}</p>{% endif %}
+<p class="big">Add up what everyone in your home gets before taxes: Social Security, pay, pensions.</p>
+<form method="post" action="{{ links.income }}" class="stack">
+  <label for="amount">Amount, in dollars</label>
+  <input id="amount" name="amount" inputmode="decimal" autocomplete="off">
+  <fieldset class="choices">
+    <legend>Is that each month or each year?</legend>
+    <label class="btn"><input type="radio" name="period" value="month" checked> Each month</label>
+    <label class="btn"><input type="radio" name="period" value="year"> Each year</label>
+  </fieldset>
+  <button type="submit" class="btn primary">Next</button>
+</form>
+<form method="post" action="{{ links.income }}" class="stack">
+  <button type="submit" name="skip" value="1" class="btn quiet">Skip this for now</button>
+</form>
+{% else %}
 <h1>Do you have your Social Security letter?</h1>
 {% if problem %}<p class="card big">{{ problem }}</p>{% endif %}
 <p class="big">It says how much you get each month. A photo of it is all we need.</p>
+<p class="big">Cover any Social Security number before you take the photo.</p>
 <form method="post" action="{{ links.income }}" enctype="multipart/form-data" class="stack" data-photo-form>
   <input id="photo" class="visually-hidden" type="file" name="photo" accept="image/*" capture="environment" required>
   <label for="photo" class="btn primary" data-photo-button>Take a photo of the letter</label>
@@ -23,6 +43,7 @@
 <form method="post" action="{{ links.income }}" class="stack">
   <button type="submit" name="skip" value="1" class="btn quiet">I don't have it. My helper will fill it in.</button>
 </form>
+{% endif %}
 {% endif %}
 {% endblock %}
 {% block scripts %}

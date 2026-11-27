@@ -90,6 +90,7 @@ def test_personal_patterns_catch_identifiers_but_pass_a_public_policy():
     assert personal_info_hits(SAMPLE_POLICY_TEXT) == []
     assert personal_info_hits(NEW_POLICY_TEXT) == []
     assert "ssn" in personal_info_hits("SSN 123-45-6789 on file")
+    assert "ssn" in personal_info_hits("SSN 123 45 6789 on file")
     assert "account_number" in personal_info_hits("Account number: 48213377")
     assert "long_number" in personal_info_hits("Guarantor 1234567890")
     assert "date_of_birth" in personal_info_hits("DOB: 01/02/1950")

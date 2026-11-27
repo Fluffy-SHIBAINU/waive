@@ -135,12 +135,24 @@ def packet_data(shown: CaseView, sheet: ProcedureSheet | None, today: date) -> P
     )
 
 
+# The packet's one line about Social Security numbers: Waive never asks for one.
+SSN_LINE = (
+    "If the hospital's own form asks for a Social Security number, write it on that form by "
+    "hand. Waive never asks for it."
+)
+
+
+def _due(data: PacketData) -> str:
+    """The amount due after the statement's date; nothing when the amount was not given (a
+    typed bill may leave it blank), never "$0.00"."""
+    return "" if data.amount_due is None else f", amount due ${data.amount_due:,.2f}"
+
+
 def _statement_words(data: PacketData) -> str:
     if data.statement_date:
         return (
             f"the statement dated {data.statement_date:%B %d, %Y} (account "
-            f"{data.account_reference or 'see enclosed statement'}), amount due "
-            f"${data.amount_due or 0:,.2f}"
+            f"{data.account_reference or 'see enclosed statement'}){_due(data)}"
         )
     return "the enclosed statement"
 
@@ -305,7 +317,7 @@ def build_packet(data: PacketData) -> bytes:
         opening = (
             "I am writing to apply for financial assistance under your Financial Assistance Policy for the "
             f"statement dated {data.statement_date:%B %d, %Y} (account "
-            f"{data.account_reference or 'see enclosed statement'}), amount due ${data.amount_due or 0:,.2f}."
+            f"{data.account_reference or 'see enclosed statement'}){_due(data)}."
         )
     else:
         opening = (
@@ -349,6 +361,8 @@ def build_packet(data: PacketData) -> bytes:
     if data.form_url:
         flow.append(Spacer(1, 8))
         flow.append(Paragraph(f"The hospital's own application form: {data.form_url}", body))
+    flow.append(Spacer(1, 8))
+    flow.append(Paragraph(SSN_LINE, body))
     flow.append(Paragraph("Documents to enclose", heading))
     for item in data.documents or ["Photo ID", "Proof of income"]:
         flow.append(Paragraph(f"[ ] {item}", body))

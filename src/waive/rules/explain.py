@@ -66,7 +66,7 @@ def senior_message(
         )
     if result.tier is Tier.NOT_ELIGIBLE:
         follow_up = (
-            "The next page shows what we read."
+            "The next page shows the details we used."
             if alone
             else "Your helper can look at other options with you."
         )

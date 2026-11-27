@@ -1,8 +1,8 @@
 # Waive
 
-Free or discounted hospital care you are owed, from a photo of the bill.
+Free or discounted hospital care you are owed, from a photo of the bill or a few typed answers.
 
-Waive is a phone-browser app for low-income seniors and the family members who help them. The senior photographs a hospital bill; Waive reads it, checks it against that hospital's own financial assistance policy, says in plain words whether the bill is likely free or discounted, and prepares the application packet for a caregiver to approve, print and mail. Behind the app is an open, cited **atlas** of hospital *procedure sheets* — who qualifies and exactly how to apply, one sheet per hospital, every fact backed by an exact quote from a dated source — built and refreshed by Tavily scouts and NVIDIA Nemotron models on Nebius Token Factory.
+Waive is a phone-browser app for low-income seniors and the family members who help them. The senior photographs a hospital bill and Waive reads it, or the details are typed in instead (no photo, no model call); Waive checks the bill against that hospital's own financial assistance policy, says in plain words whether the bill is likely free or discounted, and prepares the application packet for a caregiver to approve, print and mail. Behind the app is an open, cited **atlas** of hospital *procedure sheets* — who qualifies and exactly how to apply, one sheet per hospital, every fact backed by an exact quote from a dated source — built and refreshed by Tavily scouts and NVIDIA Nemotron models on Nebius Token Factory.
 
 Built for the Nebius x NVIDIA Global AI Hackathon (Personal AI track), October 2026, by a solo builder working with Claude Code.
 
@@ -17,7 +17,7 @@ Waive never asks for money, card numbers or bank logins. Results are estimates, 
 
 **For the senior (phone, no typing, no account of their own).** A caregiver sends a link; while Waive is a private beta it opens behind the Kindred sign-in like every Waive page. The senior taps *Take a photo of the bill*; Waive reads the hospital, the amount and the statement date with a vision model and reads them back in large print (*Yes, that's right* / *Something is wrong*). Two big-button questions follow (household size; MassHealth or SNAP), then a photo of the Social Security benefit letter instead of typing an income. The result is one sentence — "Good news. You may not have to pay this bill." — with a *Read this to me* button.
 
-**For the caregiver (phone or laptop).** A review page shows what was read, the result with the exact policy quote it rests on, the dates that matter (day 120: no collection actions before it; day 240: end of the application window; both count from the first bill after discharge, so the caregiver can enter that date when a later statement was photographed), and corrections for anything misread. *Approve* produces the packet: a cover letter citing the policy section, the application data sheet, the document checklist and the hospital's mailing or fax instructions, plus calendar reminders (`.ics`). One tap deletes the case and every personal field derived from it.
+**For the caregiver (phone or laptop).** A review page shows the bill's details (read from the photo or typed in), the result with the exact policy quote it rests on, the dates that matter (day 120: no collection actions before it; day 240: end of the application window; both count from the first bill after discharge, so the caregiver can enter that date when a later statement was photographed), and corrections for anything misread. *Approve* produces the packet: a cover letter citing the policy section, the application data sheet, the document checklist and the hospital's mailing or fax instructions, plus calendar reminders (`.ics`). One tap deletes the case and every personal field derived from it.
 
 **The atlas.** For each nonprofit acute-care or critical-access hospital in the CMS registry, Tavily finds the official website and scouts the financial assistance policy, application, plain-language summary and billing/collections policy; Nemotron 3 Super turns the documents into a procedure sheet draft; Nemotron 3 Nano extracts the critical fields a second time; every field is kept only if its quote is a verbatim substring of the cited source and contains the value. Sheets are versioned and shown at `/atlas` with quotes, sources and dates. The atlas data (sheets, sources, exports and atlas reports) is kept in a private repository and is not part of this one. A scheduler refreshes documents by content hash inside a daily credit budget.
 
@@ -199,6 +199,7 @@ The admin console (`/admin/login`) switches on when `WAIVE_ADMIN_TOKEN` (16+ cha
 | `waive corpus generate [--count N] [--out DIR] [--seed N]` | Fictional bill images with ground truth | no |
 | `waive eval bills [--corpus DIR] [--limit N] [--out PATH]` | Per-field extraction accuracy on the corpus | yes (vision) |
 | `waive db upgrade` | Create missing tables and columns | no |
+| `waive db scrub-ssn [--dry-run \| --verify]` | Drop values shaped like a Social Security number from every saved case and print counts only; `--verify` exits 1 if any remain (runbook: `docs/runbooks/ssn-scrub.md`) | no |
 | `waive demo seed` | Add the fictional St. Example hospital | no |
 | `waive demo reset [--out DIR] [--keep-files]` | Delete every case, put the demo hospital back to version 1 and rewrite `bill.jpg`, `bill.json` and `letter.jpg` in `var/demo/` (`--out` elsewhere; `--keep-files` leaves the images alone) | no |
 | `waive demo gallery [--out DIR] [--chrome PATH] [--live] [--port N] [--atlas-ccn X] [--diagrams/--no-diagrams]` | Photograph the demo flow and the atlas pages with headless Chrome and export this file's diagrams through kroki.io into `docs/devpost/gallery/`; creates one demo case, so run `demo reset` afterwards | only with `--live` (the vision model reads the two demo images, about $0.01) |
@@ -259,7 +260,7 @@ Actual spend to date (from the usage ledger, `uv run waive doctor` prints the to
 Prices read from the Token Factory catalog on 2026-10-02 and kept in `PRICES_PER_MILLION` in `src/waive/ai/client.py`; unknown models are priced high on purpose so spend is never under-counted.
 
 - **Per hospital:** about 5 Tavily credits to discover and scout, about one cent of Token Factory per structuring pass (Super + Nano; a tie-break adds a fraction). Re-structuring from stored documents (`--reuse-sources`) costs no credits.
-- **Per case:** two photos (bill and letter) cost about a tenth of a cent each on the vision model; eligibility, deadlines and the packet are free.
+- **Per case:** up to two photos (bill and letter) cost about a tenth of a cent each on the vision model; a case typed in instead makes no model call; eligibility, deadlines and the packet are free.
 - **Nebius AI Cloud (list prices read 2026-10-02, nothing provisioned yet):** CPU Serverless AI endpoint `cpu-d3 2vcpu-8gb` ≈ $0.066/h; Managed PostgreSQL `2vcpu-8gb` + 32 GiB ≈ $0.143/h; together ≈ $0.21/h while running. The endpoint is stopped between demo windows.
 - **Hard caps** enforced by the governor before every paid call: `WAIVE_TAVILY_CREDIT_CAP` (1,000), `WAIVE_TOKEN_FACTORY_USD_CAP` (15), and a per-day scouting budget `WAIVE_SCOUT_DAILY_CREDITS` (50).
 

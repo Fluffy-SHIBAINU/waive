@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from waive.ai.client import AIClient
 from waive.atlas import repo
 from waive.atlas.schema import DocType
-from waive.cases.extract import BillExtract, extract_bill, extract_income
+from waive.cases.extract import BillExtract, drop_ssn, extract_bill, extract_income
 from waive.cases.images import prepare_image
 from waive.cases.match import MatchCandidate, fap_domain, is_confident, match_hospital
 from waive.cases.vault import FieldCipher, Scope, TokenSigner
@@ -104,6 +104,8 @@ class CaseView:
     next_step: NextStep = "fap"
     # Who sent a bill the policy does not cover.
     payee_name: str | None = None
+    # The bill was typed in, not photographed: the income step asks for no letter either.
+    typed: bool = False
 
 
 @dataclass(frozen=True)
@@ -309,6 +311,7 @@ def _evaluate(ctx: CaseContext, row: CaseRow, sealed: dict[str, Any]) -> CaseVie
         else None,
         warnings=tuple(sealed.get("image_warnings", [])),
         needs_scouting=bool(sealed.get("needs_scouting")),
+        typed=bool(sealed.get("typed")),
     )
     if row.ccn:
         hospital = repo.get_hospital(ctx.session, row.ccn)
@@ -459,6 +462,7 @@ def submit_bill(
     sealed["bill"] = extract.model_dump(mode="json")
     sealed["candidates"] = [c.__dict__ for c in candidates]
     sealed["image_warnings"] = list(prepared.warnings)
+    sealed.pop("typed", None)  # a photo after typing puts the case back on the photo path
     if candidates and is_confident(candidates):
         row.ccn = candidates[0].ccn
         sealed["needs_scouting"] = False
@@ -470,6 +474,32 @@ def submit_bill(
         sealed["needs_scouting"] = True
         request_scouting(ctx.session, row, extract)
     row.status = "bill_read"
+    _save(ctx, row, sealed)
+    return _evaluate(ctx, row, sealed)
+
+
+def type_bill(ctx: CaseContext, case_id: str, ccn: str, typed: dict[str, Any]) -> CaseView:
+    """The bill typed in instead of photographed ("Type it in instead"): no photo and no model
+    call. The hospital comes from the registry; `typed` holds what else the person filled in
+    (statement date, account number, amount due), stored in the sealed blob like a bill read
+    from a photo. It replaces any bill read before and needs no read-back: the person typed it."""
+    row = _row(ctx, case_id)
+    _unlocked(row, allow_approved=False)
+    hospital = repo.get_hospital(ctx.session, ccn)
+    if hospital is None:
+        raise KeyError(ccn)  # only registry hospitals, as in confirm_bill
+    sealed = _load(ctx, row)
+    bill = BillExtract.model_validate({**typed, "hospital_name": hospital.name})
+    sealed.update(
+        bill=bill.model_dump(mode="json"),
+        candidates=[],
+        image_warnings=[],
+        needs_scouting=False,
+        typed=True,
+    )
+    row.ccn = hospital.ccn
+    withdraw_scouting(ctx.session, row.id)  # a photo read earlier may have asked the scouts
+    row.status = "confirmed"
     _save(ctx, row, sealed)
     return _evaluate(ctx, row, sealed)
 
@@ -609,6 +639,42 @@ def purge_cases(session: Session, today: date) -> dict[str, int]:
         unlink_accounts(session, row.id)
         session.delete(row)
         counts[kind] += 1
+    session.flush()
+    return counts
+
+
+def _without_ssn(value: Any) -> tuple[Any, int]:
+    """`value` with every string shaped like a Social Security number dropped (None in a dict,
+    left out of a list), at any depth, and how many were dropped."""
+    if isinstance(value, str):
+        return (None, 1) if drop_ssn(value) is None else (value, 0)
+    if isinstance(value, dict):
+        pairs = {key: _without_ssn(item) for key, item in value.items()}
+        return {key: kept for key, (kept, _) in pairs.items()}, sum(n for _, n in pairs.values())
+    if isinstance(value, list):
+        kept = [item for item in value if not (isinstance(item, str) and drop_ssn(item) is None)]
+        inner = [_without_ssn(item) for item in kept]
+        return [item for item, _ in inner], len(value) - len(kept) + sum(n for _, n in inner)
+    return value, 0
+
+
+def scrub_ssn(session: Session, cipher: FieldCipher, *, write: bool = True) -> dict[str, int]:
+    """One pass over every saved case: drop each value shaped like a Social Security number from
+    the sealed blob, by the rule new values are saved under (`drop_ssn`), and re-seal only the
+    cases that changed. `write=False` only counts (a dry run, or the check that none is left).
+    Returns counts, never values. A blob that cannot be opened raises before anything is
+    written, and the caller's transaction rolls back."""
+    counts = {"read": 0, "changed": 0, "dropped": 0}
+    for row in session.scalars(select(CaseRow).order_by(CaseRow.id)):
+        counts["read"] += 1
+        if not row.sealed:
+            continue
+        cleaned, dropped = _without_ssn(cipher.decrypt(row.sealed))
+        if dropped:
+            counts["changed"] += 1
+            counts["dropped"] += dropped
+            if write:
+                row.sealed = cipher.encrypt(cleaned)
     session.flush()
     return counts
 
