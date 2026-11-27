@@ -299,6 +299,11 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
+- 2026-11-27 — **Typed application, wording fixes and SSN scrub deployed** (owner's approval relayed 2026-11-27). Branch `Fluffy-SHIBAINU/typed-application` (4e2ecb2) merged into main as PR #16 (c103c31): "Type it in instead" finishes an application by typing the bill and income with no photo and no model call, SSN-shaped values are dropped on both paths, both photo steps say to cover any Social Security number, and `waive db scrub-ssn` clears SSN-shaped values from saved cases (`docs/runbooks/ssn-scrub.md`).
+  - **Image:** `waive:4e2ecb2`, built on the VM from `git archive` with the Dockerfile's two `--mount=type=cache` flags removed, as before. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed. Rollback: set it back to `waive:ede24b1` and `docker compose up -d app`.
+  - **Live checks:** /healthz 200; the three held hospitals (220074, 220066, 221302) still show the recheck notice; published 1,454. A test case showed "Type it in instead", the cover-your-SSN line and the new photo sentence, and was deleted.
+  - **SSN scrub:** `waive db scrub-ssn` read 6 cases and dropped 0 values from 0 cases; `--verify` exit 0. The backup `/home/ubuntu/waive-before-ssn-scrub-2026-11-27.dump` is kept pending the owner's decision.
+
 - 2026-11-27 — **Atlas hold and photo-step sentence deployed** (owner's approval relayed 2026-11-27). Branch `Fluffy-SHIBAINU/atlas-hold` (ede24b1) merged into main as PR #17 (3d6b2fc): `waive atlas hold` / `waive atlas release` take a published sheet off every public page behind a neutral recheck notice until it is rechecked (`docs/runbooks/atlas-hold.md`), and the photo step says where the photo goes instead of "Your bill stays private".
   - **Image:** `waive:ede24b1`, built on the VM from `git archive` with the Dockerfile's two `--mount=type=cache` flags removed, as on 2026-11-22. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed, with no copy of the file. Rollback: set it back to `waive:2823233` and `docker compose up -d app`.
   - **Holds:** `waive atlas hold` run for 220074, 220066 and 221302: published versions 8, 7 and 4 taken down.
