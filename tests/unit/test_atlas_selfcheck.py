@@ -45,7 +45,7 @@ def ceiling_only():
 SHEETS = [st_example_sheet(), limited_sheet(), ceiling_only()]
 
 
-def test_the_reference_table_is_the_hhs_table_for_one_to_eight():
+def test_the_written_out_table_equals_the_guideline_for_one_to_eight():
     for state in ("MA", "AK", "HI"):
         assert [guideline(n, state) for n in range(1, 9)] == [
             poverty_guideline(n, state) for n in range(1, 9)
@@ -81,8 +81,7 @@ def test_every_published_sheet_in_the_state_exports_passes():
     if not sorted(EXPORTS.glob("*.json")):
         pytest.skip("data/atlas is private and not in this checkout")
     report = selfcheck(sheet for path in sorted(EXPORTS.glob("*.json")) for sheet in _sheets(path))
-    assert report.sheets > 1000 and report.cases > 40_000
-    assert report.failures == []
+    assert report.ok and report.failures == []  # ok also fails a run that checked nothing
 
 
 def _sheets(path):

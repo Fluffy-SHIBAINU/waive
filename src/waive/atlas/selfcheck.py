@@ -4,8 +4,8 @@ For each sheet and each household size, incomes just below, at and just above ea
 sheet's own thresholds (the free-care limit, each band's edges, the assistance ceiling when it is
 the sheet's only rule) go through evaluate_eligibility. The answer must be the one the sheet's own
 table gives at that income, as a percentage of the poverty guideline for that size. The
-guidelines here are the HHS table as printed for 1 to 8 people, kept apart from waive.rules.fpl,
-so a household of 5 to 8 scored against the 4-person figure fails.
+guidelines here are written out for 1 to 8 people, a code path apart from waive.rules.fpl, so a
+household of 5 to 8 scored against the 4-person figure fails.
 
 It checks each sheet against itself and the evaluator, not against the hospital's documents: a
 wrong number read from a policy passes here, as long as the evaluator applies it as written.
@@ -22,7 +22,8 @@ SCOPE = (
     "This checks each sheet against itself and the evaluator, not against the hospital's documents."
 )
 SIZES = range(1, 9)
-# HHS 2026 poverty guidelines for 1 to 8 people, as HHS prints them (verified 2026-10-02).
+# The 2026 poverty guidelines for 1 to 8 people, written out from rules/data/fpl_2026.json (base
+# plus the per-person step; HHS figures verified 2026-10-02 there). A test keeps them equal.
 GUIDELINES_2026: dict[str, tuple[int, ...]] = {
     "contiguous": (15960, 21640, 27320, 33000, 38680, 44360, 50040, 55720),
     "AK": (19950, 27050, 34150, 41250, 48350, 55450, 62550, 69650),

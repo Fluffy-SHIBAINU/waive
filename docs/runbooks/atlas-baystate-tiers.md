@@ -115,11 +115,28 @@ Expect `Done.`. The rerun then prints `unchanged` for all four, and the self-che
 the `limit` sentence. The page shows the band, then "This discount applies to the hospital's full
 charges".
 
-## After a rebuild
+## After a rebuild, including the scheduler's
 
 The structurer does not yet read `applies_to`. A rebuild of one of these four sheets writes the
-band without it, or drops the band. Dry-run this file again after any rebuild. `the field is no
-longer empty` means the rebuild wrote its own band: hold the sheet and ask.
+band without it, or drops the band.
+
+**The VM's scheduler will rebuild them on its own.** Each Baystate hospital still has the
+replaced policy `fap-ed6455ab243320ff` linked at the same canto.com address. The first scheduled
+refresh (`atlas/refresh.py`) downloads that address, finds a different hash, stores the new copy
+and re-structures the sheet with the model.
+
+- **While the sheet is held,** that version is stored held.
+- **After this file is applied and the sheet released,** it would publish. A 59% band without its
+  limit would then tell an insured person "You likely get 59% off this bill".
+
+**Before applying,** the owner decides how to keep the scheduler off these four. Options:
+
+- take MA out of `WAIVE_SCHEDULER_STATES`;
+- turn the scheduler off;
+- wait until the structurer reads `applies_to` (PROGRESS 7.21).
+
+After any rebuild, dry-run this file again. `the field is no longer empty` means the rebuild wrote
+its own band: hold the sheet and ask.
 
 ## Where the self-check sits in a release
 
