@@ -299,6 +299,11 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
+- 2026-11-27 — **"I sent my application to the hospital" step deployed** (owner's approval relayed 2026-11-27). Branch `Fluffy-SHIBAINU/sent-step` (b223b61) merged into main as PR #20 (aaf4fd2): an optional date on the full link's form and check pages, kept only in the sealed case (`submission = {on, basis, recorded_on}`, basis `reported`; `confirmed` counted apart, nothing writes it yet). The check-ins and the 14/30/45-day calendar events count from it; hospital deadlines and both deadline calendar events never move. The field is filled from the device's local date by the page (blank without script, never the server's date); the server accepts up to its UTC today plus one day. The limited link cannot record it.
+  - **Image:** `waive:aaf4fd2` (main = the live `waive:fd05a19` from PR #22 plus PR #20), built on the VM from `git archive` in `/home/ubuntu/build-aaf4fd2` with the Dockerfile's two `--mount=type=cache` flags removed, as before. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed (every other line checked identical); the previous file is `/opt/waive/.env.before-aaf4fd2`. Rollback: set `WAIVE_IMAGE` back to `waive:fd05a19` (the line in that copy) and `docker compose up -d app`.
+  - **Backup:** `/home/ubuntu/waive-before-sent-step-2026-11-27.dump` (36 MB, 18 tables), taken before the switch. No data command was run.
+  - **Live checks:** app on `waive:aaf4fd2`, no errors in its log; /healthz, /, /start?ccn=220071, /atlas, /atlas/220071 and /stats all 200; /stats published 1,447, held 829, cases 6. A synthetic test case at the demo hospital (229999, typed bill, no model call) showed the step with the device's date, recorded it (the "Send it by" card went away), showed it on the check page, and was deleted (cases back to 6, its link 403).
+
 - 2026-11-27 — **Massachusetts out of the scheduler; five more hospitals held** (owner's approval relayed 2026-11-27). No new image.
   - **Scheduler:** `WAIVE_SCHEDULER_STATES` in `/opt/waive/.env` changed from `CA,NY,TX,FL,PA,IL,OH,MA,NJ` to `CA,NY,TX,FL,PA,IL,OH,NJ`, then `docker compose up -d app` (image unchanged, `waive:22e23f2`).
   - **Holds:** `waive atlas hold` run for 220077, 220016, 220065, 220030 and 220008: published versions 6, 6, 4, 7 and 5 taken down.
