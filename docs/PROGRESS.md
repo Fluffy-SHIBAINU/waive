@@ -299,6 +299,11 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
+- 2026-11-27 — **Discount band limits and the household self-check (PR open, not merged, not deployed)**. Branch `Fluffy-SHIBAINU/tier-scope`.
+  - A discount band can say it applies to full charges only (`applies_to: gross_charges`, Baystate's Exhibit 1) or carry a condition in plain words (Mass General Brigham's medical-expense rows). The result, check and atlas pages, the JSON, the packet and `rules/explain.py` say the limit. No message promises such a band lowers what an insured person owes, and a bill showing an insurance payment adds that it likely does not. A band without the new fields dumps and answers as before.
+  - `waive atlas correct` can fill an empty field. `corrections-ma-baystate-tiers` (four hospitals; not Mercy) is prepared, not applied; the four are held, so it waits for the owner's call on release order (`docs/runbooks/atlas-baystate-tiers.md`).
+  - `waive atlas selfcheck [--state XX] [--dir data/atlas]`: every published sheet at household sizes 1 to 8, around each of its own limits, against the HHS figure for that size. 1,251 exported sheets, 51,680 cases, 0 failed, 0.2 s.
+  - Left for 7.21: the structurer and verifier do not read `applies_to` yet, and the Tender CSV has no limit column.
 - 2026-11-27 — **Massachusetts quote corrections deployed** (owner's approval relayed 2026-11-27). Branch `Fluffy-SHIBAINU/atlas-quote-fixes` (22e23f2) merged into main as PR #18 (eb36577): `waive atlas correct` replaces the quote and source under a published value, the value unchanged, from a corrections file shipped in the image, and the atlas page shows a source's effective date beside it (`docs/runbooks/atlas-quote-corrections-2026-11-27.md`).
   - **Image:** `waive:22e23f2`, built on the VM as before. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed. Rollback: set it back to `waive:4e2ecb2` and `docker compose up -d app`.
   - **Corrections:** `waive atlas correct ma-2026-11-27` ran after a dry run that matched the PR report. All ten hospitals got one new published version: 220077 v6, 220016 v6, 220065 v4, 220030 v7, 220071 v7, 220119 v9, 220075 v5, 220101 v10, 220035 v7, 220083 v8.
