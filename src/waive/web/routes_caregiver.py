@@ -35,7 +35,14 @@ from waive.learning.outcomes import (
 from waive.learning.triage import record_outcome, triage_for
 from waive.web.deps import deps_of, render
 from waive.web.limits import client_key
-from waive.web.routes_senior import flow_links, long_date, opened, shown_links, to_decimal
+from waive.web.routes_senior import (
+    flow_links,
+    long_date,
+    opened,
+    shown_links,
+    to_decimal,
+    typed_amount,
+)
 from waive.web.signin import from_this_site, home_page, signed_in
 
 router = APIRouter()
@@ -166,7 +173,7 @@ def caregiver_correct(
         row = authorize(ctx, token, "caregiver")
         corrections: dict = {}
         # Typed values shaped like a Social Security number are dropped, never saved.
-        amount_due, annual_income = drop_ssn(amount_due) or "", drop_ssn(annual_income) or ""
+        amount_due, annual_income = typed_amount(amount_due), typed_amount(annual_income)
         amount = to_decimal(amount_due)
         if amount is not None:
             corrections["amount_due"] = str(amount)

@@ -300,6 +300,12 @@ def _typed(text: str) -> str:
     return drop_ssn(text.strip()) or ""
 
 
+def typed_amount(text: str) -> str:
+    """A typed dollar amount as `to_decimal` reads it, without "$" and ",", and blank when that
+    is shaped like a Social Security number ("123,456,789" would otherwise be kept as one)."""
+    return _typed(text.replace("$", "").replace(",", ""))
+
+
 def _type_page(case: Step, problem: str = "", values: dict[str, str] | None = None) -> HTMLResponse:
     """The typed bill's form: the registry's hospitals in the case's state, filled with what was
     just sent (after a problem) or with the bill typed before (on a second visit)."""
@@ -346,7 +352,7 @@ def typed_bill(
             "hospital_ccn": hospital_ccn.strip(),
             "statement_date": statement_date.strip(),
             "account_reference": _typed(account_reference),
-            "amount_due": _typed(amount_due),
+            "amount_due": typed_amount(amount_due),
         }
         if not sent["hospital_ccn"]:
             return _type_page(case, "Please choose the hospital from the list.", sent)
@@ -454,7 +460,7 @@ async def senior_income(
 ):
     data = await photo.read() if photo is not None and photo.filename else b""
     # The photo path's box is per month; the typed path's (`amount`) says month or year.
-    typed = _typed(monthly or amount)
+    typed = typed_amount(monthly or amount)
     with opened(request, token) as case:
         if _locked(case.view()):
             return case.to("result")

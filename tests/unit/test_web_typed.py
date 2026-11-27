@@ -175,6 +175,23 @@ def test_a_typed_bill_needs_only_the_hospital_and_the_packet_leaves_the_rest_bla
     assert ai.calls == []
 
 
+def test_a_bill_typed_with_only_the_hospital_reaches_the_form_packet_and_reminders():
+    client, ai = typed_client()
+    base = start(client)
+    type_through(client, base, {"hospital_ccn": "229999"}, income={"amount": "1900"})
+    form = client.post(f"{base}/approve", follow_redirects=True)
+    assert form.status_code == 200 and "<h1>Your form and reminders</h1>" in form.text
+    packet = client.get(f"{base}/packet.pdf")
+    assert packet.status_code == 200
+    text = pdf_text(packet.content)
+    # No date, no amount: the letter points at the enclosed statement and prints no "$0.00".
+    assert "for the enclosed statement." in text and "$0.00" not in text
+    assert "Account number: Statement date: Amount due: People in household: 1" in text
+    reminders = client.get(f"{base}/reminders.ics")
+    assert reminders.status_code == 200 and "BEGIN:VCALENDAR" in reminders.text
+    assert ai.calls == []
+
+
 def test_a_case_started_from_a_hospital_page_opens_the_typed_form_with_its_hospital():
     client, ai = typed_client()
     started = client.post("/start", data={"ccn": "229999"}, follow_redirects=False)
@@ -258,18 +275,32 @@ def test_a_social_security_number_typed_into_a_free_text_field_is_dropped_not_sa
         assert typed.status_code == 303, ssn
         bill = sealed_of(client, only_case(client))["bill"]
         assert bill["account_reference"] is None and bill["amount_due"] == "1850", ssn
+    # An amount of nine digits is an SSN shape too, written with commas or not: dropped, and the
+    # bill carries on without it.
+    typed = client.post(
+        f"{base}/type",
+        data={"hospital_ccn": "229999", "amount_due": "$123,456,789"},
+        follow_redirects=False,
+    )
+    assert typed.status_code == 303
+    assert sealed_of(client, only_case(client))["bill"]["amount_due"] is None
     client.post(f"{base}/household", data={"size": "1", "programs": "none"})
-    # A yearly income of nine digits is an SSN shape too: dropped, the step carries on.
     skipped = client.post(
         f"{base}/income",
-        data={"amount": "123456789", "period": "year"},
+        data={"amount": "123,456,789", "period": "year"},
         follow_redirects=False,
     )
     assert skipped.headers["location"] == f"{base}/result"
-    # The check page's fix form: a program typed as an SSN is dropped, SNAP is kept.
+    assert sealed_of(client, only_case(client))["household"]["annual_income"] is None
+    # The check page's fix form: amounts and a program typed as an SSN are dropped, SNAP is kept.
     client.post(
         f"{base}/correct",
-        data={"size": "1", "annual_income": "123-45-6789", "programs": "123-45-6789, SNAP"},
+        data={
+            "size": "1",
+            "amount_due": "123,456,789",
+            "annual_income": "123-45-6789",
+            "programs": "123-45-6789, SNAP",
+        },
     )
     sealed = sealed_of(client, only_case(client))
     stored = json.dumps(sealed)
