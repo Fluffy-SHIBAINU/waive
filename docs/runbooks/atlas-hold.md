@@ -101,16 +101,23 @@ Delete button.
 
 Release only after that hospital's sheet has been corrected. A sheet built while the hold lasts
 (a rebuild or a refresh) is stored held; release publishes it. If nothing new was built, release
-publishes the old sheet again, wrong figure included. The dry run says which:
+publishes the old sheet again, wrong figure included. The dry run prints the income rule that
+would go live next to the one the hold took down:
 
 ```sh
 cd /opt/waive && docker compose exec app waive atlas release --ccn 220074 --by "Shawn" --dry-run
 ```
 
-- `released; version N published: the sheet built while on hold (version M)`: the corrected
-  sheet goes live. Run the same command without `--dry-run`.
-- `released; version N published: the sheet published before the hold (version K)`: the old,
-  wrong sheet would go live. Do not release yet.
+For example: `220074 SOUTHCOAST HOSPITALS GROUP: released; version 7 published: the sheet built
+while on hold (version 6); goes live: free care to 200%; before the hold: free care to 150%`.
+
+- Judge by the figure after `goes live:`, not by the words before it. A sheet "built while on
+  hold" may differ only in other fields and still carry the wrong limit.
+- If `goes live:` shows the figure the policy states (200% for 220074; for 220066 the Baystate
+  policy's figure; for 221302 no free-care limit of its own), run the same command without
+  `--dry-run`.
+- If it shows the old figure (150% for 220074, 200% for 220066, 400% for 221302), do not
+  release yet.
 - `released; nothing published: version N is held by the pipeline, an admin decides`: release
   ends the hold, and the sheet stays held until an admin publishes it.
 

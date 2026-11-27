@@ -67,6 +67,23 @@ def hold(session: Session, ccns: Sequence[str], reason: str, by: str, now: datet
     return lines
 
 
+def income_rule(sheet: ProcedureSheet | None) -> str:
+    """The sheet's income rule in a few words, so whoever releases sees the figure that goes live
+    beside the one the hold took down."""
+    if sheet is None:
+        return "no sheet"
+    rules = sheet.eligibility
+    parts = []
+    if rules.free_care_max_fpl is not None:
+        parts.append(f"free care to {rules.free_care_max_fpl.value}%")
+    if rules.discount_tiers is not None and rules.discount_tiers.value:
+        top = max(tier.max_fpl_inclusive for tier in rules.discount_tiers.value)
+        parts.append(f"discounts to {top}%")
+    if rules.assistance_ceiling_fpl is not None:
+        parts.append(f"assistance to {rules.assistance_ceiling_fpl.value}%")
+    return ", ".join(parts) or "no income rule"
+
+
 def _last_published(session: Session, ccn: str) -> ProcedureSheet | None:
     for row in repo.sheet_versions(session, ccn):
         if row.status == SheetStatus.PUBLISHED.value:
@@ -102,4 +119,7 @@ def release(session: Session, ccn: str, by: str, now: datetime) -> str:
         origin = f"the sheet published before the hold (version {before.version})"
     else:
         origin = f"the sheet built while on hold (version {sheet.version})"
-    return f"{label}: released; version {version} published: {origin}"
+    return (
+        f"{label}: released; version {version} published: {origin}; "
+        f"goes live: {income_rule(restored)}; before the hold: {income_rule(before)}"
+    )

@@ -23,6 +23,7 @@ from waive.learning.contributions import rebuild_from_sources
 from waive.learning.evidence import DOCUMENTS_PATH, add_evidence, publish_reported
 from waive.web.routes_metrics import public_stats
 
+from tests.unit.test_ledger_web import seeded as seeded_with_ledger
 from tests.unit.test_pipeline import TODAY, FakeAI
 from tests.unit.test_refresh import (
     LATER,
@@ -148,7 +149,8 @@ def test_release_restores_the_last_published_sheet():
     hold_now(engine, "220031")
     assert release_now(engine, "220031") == (
         "220031 REAL GENERAL HOSPITAL: released; version 3 published: the sheet published "
-        "before the hold (version 1)"
+        "before the hold (version 1); goes live: free care to 250%, discounts to 400%; before "
+        "the hold: free care to 250%, discounts to 400%"
     )
     sheet, status, version = newest(engine, "220031")
     assert (status, sheet.status, version) == ("published", SheetStatus.PUBLISHED, 3)
@@ -196,7 +198,8 @@ def test_a_refresh_does_not_republish_a_held_hospital_and_release_publishes_what
     assert newest(engine, "229999")[2] == 3
     assert release_now(engine, "229999") == (
         "229999 ST. EXAMPLE MEDICAL CENTER: released; version 4 published: the sheet built "
-        "while on hold (version 3)"
+        "while on hold (version 3); goes live: free care to 300%; before the hold: free care "
+        "to 250%"
     )
     sheet, status, _ = newest(engine, "229999")
     assert (status, sheet.status, sheet.eligibility.free_care_max_fpl.value) == (
@@ -247,8 +250,10 @@ def test_publish_reported_while_held_stays_held_and_release_still_publishes():
         written = publish_reported(session, "229999", TODAY)
         assert written is not None and (written.version, written.status) == (3, "held")
         assert repo.published_sheet(session, "229999") is None
-    assert release_now(engine, "229999").startswith(
-        "229999 ST. EXAMPLE MEDICAL CENTER: released; version 4 published"
+    # Built while on hold, but the income rule is the old one: the line says so.
+    assert release_now(engine, "229999").endswith(
+        "goes live: free care to 250%, discounts to 400%; before the hold: free care to 250%, "
+        "discounts to 400%"
     )
     sheet, status, _ = newest(engine, "229999")
     assert status == "published" and sheet.apply.documents_reported is not None
@@ -362,3 +367,18 @@ def test_a_full_copy_refuses_a_target_with_hospitals_on_hold(tmp_path):
         copy_database(source, target, replace=True)
     with session_scope(target) as session:
         assert repo.published_sheet(session, "220031") is None
+
+
+def test_a_held_page_and_its_json_leave_out_the_ledger_and_the_old_limit_it_carries():
+    # The ledger keeps the free-care limit it read from the published sheet (300% here) until
+    # its metrics run again; under review for the pipeline's reasons it still shows, on hold not.
+    client = seeded_with_ledger()
+    assert "What to expect here" in client.get("/atlas/220031").text
+    assert client.get("/atlas/220031.json").json()["ledger"]["gap"]["status"] == "known"
+    hold_now(client.app.state.deps.engine, "220031")
+    page = client.get("/atlas/220031").text
+    assert NOTICE in page and "What to expect here" not in page
+    assert not re.search(r"\d\s*%|percent", page) and "300" not in page
+    data = client.get("/atlas/220031.json").json()
+    assert data["status"] == "under_review" and data["ledger"] is None
+    assert "300" not in client.get("/atlas/220031.json").text
