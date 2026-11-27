@@ -32,7 +32,7 @@ from waive.atlas.eve_refetch import (
     run_refetch,
 )
 from waive.atlas.findings import load_findings, record_findings
-from waive.atlas.holds import hold, release
+from waive.atlas.holds import approve_sheet, hold, release
 from waive.atlas.metrics import atlas_metrics, national_report, write_national_report
 from waive.atlas.overlays import run_overlay
 from waive.atlas.pipeline import (
@@ -844,6 +844,29 @@ def atlas_release(
     with session_scope(_engine(Settings())) as session:
         try:
             line = release(session, ccn, by or _operator(), datetime.now(UTC))
+        except ValueError as error:
+            typer.echo(str(error))
+            raise typer.Exit(1) from error
+        typer.echo(line)
+        if dry_run:
+            session.rollback()
+    typer.echo("Dry run: nothing was written." if dry_run else "Done.")
+
+
+@atlas_app.command("approve")
+def atlas_approve(
+    ccn: str = typer.Option(..., "--ccn", help="Hospital CCN"),
+    by: str = typer.Option(
+        ..., "--by", help="Your name: the person who compared the sheet with the policy text"
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print what would change; write nothing"),
+) -> None:
+    """Publish the version that waits for a person's check (WAIVE_REVIEW_REQUIRED_STATES), after
+    you compared it with the hospital's policy text. Records who checked it and when; a version
+    the pipeline held for a reason of its own is never published here."""
+    with session_scope(_engine(Settings())) as session:
+        try:
+            line = approve_sheet(session, ccn, by, datetime.now(UTC))
         except ValueError as error:
             typer.echo(str(error))
             raise typer.Exit(1) from error

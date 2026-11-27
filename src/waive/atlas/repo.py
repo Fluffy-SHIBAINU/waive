@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from waive.atlas.schema import HospitalRef, ProcedureSheet, SheetStatus, SourceDoc
+from waive.config import Settings
 from waive.db import AtlasHoldRow, HospitalRow, ReviewItemRow, SheetRow, SourceDocRow
 
 HOSPITAL_FIELDS = (
@@ -174,25 +175,90 @@ def open_hold(session: Session, ccn: str) -> AtlasHoldRow | None:
 
 def intended_sheet(session: Session, ccn: str) -> tuple[ProcedureSheet, SheetRow] | None:
     """`latest_sheet` for writers that carry the newest version forward with its status (an
-    overlay, the reported documents, `recheck --withdraw`): a version a hold kept from being
-    published reads as published, so their next version is blocked too, not taken for one the
-    pipeline held, and release can publish it."""
+    overlay, the reported documents, `recheck --withdraw`): a version a hold or a person's check
+    kept from being published reads as published, so their next version is blocked too, not
+    taken for one the pipeline held, and release or approve can publish it."""
     found = latest_sheet(session, ccn)
     hold = open_hold(session, ccn)
-    if found is not None and hold is not None and hold.blocked_version == found[1].version:
+    blocked = hold is not None and found is not None and hold.blocked_version == found[1].version
+    if found is not None and (blocked or awaiting_check(session, ccn) is not None):
         return found[0].model_copy(update={"status": SheetStatus.PUBLISHED}), found[1]
     return found
 
 
+# The open review item that keeps a version a person must compare with the policy text before it
+# is published (WAIVE_REVIEW_REQUIRED_STATES), detail {version, reason}: `holds.approve_sheet`
+# resolves it with who checked and when, and publishes that version.
+PERSON_CHECK = "person_check"
+PERSON_CHECK_REASON = (
+    "a person must compare this version with the hospital's policy text before it is published "
+    "(waive atlas approve --ccn ... --by ...)"
+)
+
+
+def review_required(state: str) -> bool:
+    """Whether a person compares `state`'s new sheet versions with the policy text before they
+    are published (WAIVE_REVIEW_REQUIRED_STATES, read on every write so a restart applies it)."""
+    states = Settings().review_required_states.split(",")
+    return state.upper() in {code.strip().upper() for code in states if code.strip()}
+
+
+def needs_person_check(sheet: ProcedureSheet, checked_by: str | None) -> bool:
+    """A version that would be published with no person behind it (`checked_by`: only
+    `holds.approve_sheet` and `waive atlas correct` pass one), of a hospital in a review-required
+    state. The fictional demo hospital is exempt: the phone demo publishes it."""
+    return (
+        sheet.status is SheetStatus.PUBLISHED
+        and not (checked_by or "").strip()
+        and not is_demo(sheet.hospital.ccn)
+        and review_required(sheet.hospital.state)
+    )
+
+
+def awaiting_check(session: Session, ccn: str) -> ReviewItemRow | None:
+    """The open `person_check` item of the hospital's newest version while that version is held
+    for it alone, else None."""
+    found = latest_sheet(session, ccn)
+    if found is None or found[1].status != SheetStatus.HELD.value:
+        return None
+    items = open_review_items(session, ccn=ccn, kind=PERSON_CHECK)
+    return next((i for i in items if (i.detail or {}).get("version") == found[1].version), None)
+
+
+def ask_person_check(session: Session, ccn: str, version: int) -> None:
+    """Keep `version` for a person's check: one open item names it; older open ones, which name
+    a version that is no longer the newest, are dismissed."""
+    for item in open_review_items(session, ccn=ccn, kind=PERSON_CHECK):
+        if (item.detail or {}).get("version") == version:
+            return
+        item.status = "dismissed"
+    add_review_item(session, ccn, PERSON_CHECK, {"version": version, "reason": PERSON_CHECK_REASON})
+
+
+def drop_person_checks(session: Session, ccn: str) -> None:
+    """The newest version no longer waits for a person's check (published, or held for another
+    reason): its open items are dismissed, so approve publishes nothing."""
+    for item in open_review_items(session, ccn=ccn, kind=PERSON_CHECK):
+        item.status = "dismissed"
+    session.flush()
+
+
 def add_sheet_version(
-    session: Session, sheet: ProcedureSheet, diff: dict[str, Any] | None
+    session: Session,
+    sheet: ProcedureSheet,
+    diff: dict[str, Any] | None,
+    *,
+    checked_by: str | None = None,
 ) -> SheetRow:
     """Every sheet version is written here. A hospital on hold never gets a published one: it is
     stored held and the hold notes it as blocked, whichever path wrote it (a build, a refresh, a
-    rebuild, an import, publish-reported, the admin console)."""
+    rebuild, an import, publish-reported, the admin console). Nor does a hospital in a
+    review-required state unless a person stands behind the version (`needs_person_check`): it
+    is stored held with an open `person_check` item until `waive atlas approve`."""
     hold = open_hold(session, sheet.hospital.ccn)
     blocked = hold is not None and sheet.status is SheetStatus.PUBLISHED
-    if blocked:
+    gated = not blocked and needs_person_check(sheet, checked_by)
+    if blocked or gated:
         sheet = sheet.model_copy(update={"status": SheetStatus.HELD})
     row = SheetRow(
         ccn=sheet.hospital.ccn,
@@ -205,6 +271,10 @@ def add_sheet_version(
     session.flush()
     if hold is not None:
         hold.blocked_version = row.version if blocked else None
+    if gated:
+        ask_person_check(session, row.ccn, row.version)
+    else:
+        drop_person_checks(session, row.ccn)
     return row
 
 
