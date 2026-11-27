@@ -3,12 +3,33 @@ from cases saved before the rule existed, and its `--verify` check."""
 
 import base64
 import json
+from datetime import date
+from decimal import Decimal
 
 from typer.testing import CliRunner
 
-from waive.cases.vault import FieldCipher, new_key
+from waive.atlas import repo
+from waive.atlas.publish import publish_sheet
+from waive.atlas.samples import st_example_sheet
+from waive.cases.packet import build_packet, packet_data
+from waive.cases.service import (
+    CaseContext,
+    get_row,
+    load_sealed,
+    save_sealed,
+    set_household,
+    set_income,
+    start_case,
+    type_bill,
+    view,
+)
+from waive.cases.vault import FieldCipher, TokenSigner, new_key
 from waive.cli import app
 from waive.db import CaseRow, init_db, make_engine, session_scope
+from waive.learning.outcomes import Decision, OutcomeExtract, load_outcome, record_check_in
+from waive.learning.triage import record_outcome
+
+from tests.unit.test_web_senior import HOSPITAL
 
 # A case saved before the rule: the values went into the blob as typed or read.
 OLD = {
@@ -113,7 +134,47 @@ def test_a_blob_that_cannot_be_opened_stops_the_scrub_before_anything_is_written
     monkeypatch, tmp_path
 ):
     engine, _ = setup(monkeypatch, tmp_path)
+    with session_scope(engine) as session:
+        # Read after "old" (ids in order): "old" is scrubbed in the session, then rolled back.
+        session.add(CaseRow(id="zzz", state="MA", status="new", token_generation=1, sealed="bad"))
     before = blobs(engine)
-    monkeypatch.setenv("WAIVE_VAULT_KEY", new_key())  # the wrong key
+    for env in ({}, {"WAIVE_VAULT_KEY": new_key()}):  # a corrupt blob; the wrong key
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        result = run()
+        assert result.exit_code == 2, result.output
+        assert "could not be opened" in result.output and "Nothing was written" in result.output
+        # One line, no traceback with case data in it.
+        assert "Traceback" not in result.output and "St. Example" not in result.output
+        assert blobs(engine) == before
+
+
+def test_a_case_built_by_the_app_still_opens_after_the_scrub(monkeypatch, tmp_path):
+    engine, cipher = setup(monkeypatch, tmp_path)
+    with session_scope(engine) as session:
+        repo.upsert_hospital(session, HOSPITAL)
+        publish_sheet(session, st_example_sheet())
+        ctx = CaseContext(session, None, cipher, TokenSigner("x" * 40), date(2026, 10, 1))
+        case_id = start_case(ctx, "MA").case_id
+        type_bill(ctx, case_id, "229999", {"statement_date": "2026-09-03", "amount_due": "1850"})
+        set_household(ctx, case_id, 1, None, ())
+        set_income(ctx, case_id, Decimal("22800"))
+        record_check_in(ctx, case_id, 14, "no_answer")
+        record_outcome(
+            ctx, case_id, OutcomeExtract(decision=Decision.APPROVED, discount_percent=100)
+        )
+        # Saved before the rule: an account number the reader copied from the bill.
+        row = get_row(ctx, case_id)
+        sealed = load_sealed(ctx, row)
+        sealed["bill"]["account_reference"] = "123456789"
+        save_sealed(ctx, row, sealed)
     result = run()
-    assert result.exit_code != 0 and blobs(engine) == before
+    assert "Dropped 4 value(s) shaped like an SSN from 2 case(s)." in result.output
+    with session_scope(engine) as session:
+        ctx = CaseContext(session, None, cipher, TokenSigner("x" * 40), date(2026, 10, 1))
+        shown = view(ctx, case_id)
+        assert shown.bill.account_reference is None and shown.bill.amount_due == Decimal("1850")
+        assert shown.tier is not None and shown.household_size == 1
+        assert load_outcome(ctx, case_id).decision is Decision.APPROVED
+        assert "14" in load_sealed(ctx, get_row(ctx, case_id))["check_ins"]
+        build_packet(packet_data(shown, repo.published_sheet(session, "229999")[0], ctx.today))

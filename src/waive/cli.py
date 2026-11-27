@@ -897,8 +897,15 @@ def db_scrub_ssn(
     only the cases that changed. Prints counts, never the values. Runbook:
     docs/runbooks/ssn-scrub.md. Free."""
     settings = Settings()
-    with session_scope(_engine(settings)) as session:
-        counts = scrub_ssn(session, cipher_from_settings(settings), write=not (dry_run or verify))
+    try:
+        with session_scope(_engine(settings)) as session:
+            counts = scrub_ssn(
+                session, cipher_from_settings(settings), write=not (dry_run or verify)
+            )
+    except ValueError:
+        # One line, no traceback: a traceback's frames would hold decrypted case data.
+        console.print("A case could not be opened (wrong WAIVE_VAULT_KEY?). Nothing was written.")
+        raise typer.Exit(code=2) from None
     read, changed, dropped = counts["read"], counts["changed"], counts["dropped"]
     if verify:
         console.print(

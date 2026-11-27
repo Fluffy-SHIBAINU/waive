@@ -50,7 +50,7 @@ Every command runs on the VM in `/opt/waive`, where the Compose stack lives.
 
    It prints `Read N case(s). Dropped V value(s) shaped like an SSN from C case(s).` The numbers match the dry run, unless cases were added or deleted in between.
 
-   If it stops with `sealed data is corrupt or the key is wrong`, nothing was written: the whole pass is one transaction and rolls back. Check that `WAIVE_VAULT_KEY` in `/opt/waive/.env` is the key the app runs with, and do not go on.
+   If it prints `A case could not be opened (wrong WAIVE_VAULT_KEY?). Nothing was written.` and exits 2, nothing was written: the whole pass is one transaction and rolls back. Check that `WAIVE_VAULT_KEY` in `/opt/waive/.env` is the key the app runs with, and do not go on.
 
 6. **Verify.**
 
@@ -88,6 +88,9 @@ Once step 7 passes, delete the step 3 dump. Deleting or keeping the older backup
 
 ## What it does not touch
 
-- **Scout requests:** a `scout_request` item keeps only the hospital name printed on a bill.
-- **Contributions:** only public-document text is kept, after the personal-information check, which also rejects `123 45 6789` since PR #16.
-- **Clear columns:** each case's `prediction` and `outcome` columns hold no free text.
+The command reads the sealed case blobs only. The following are **not scrubbed and not checked by `--verify`**. An exit code of 0 says nothing about them:
+
+- **Scout requests:** a `scout_request` item keeps the hospital name as printed on a bill, saved before PR #16 without the SSN rule.
+- **Contributions and evidence:** public-document text that passed the personal-information check before PR #16. That check caught `123-45-6789` and nine digits in a row, but not `123 45 6789`.
+- **Clear columns:** each case's `prediction` and `outcome` columns. They hold tiers, bands, decisions and dates, no free text.
+- **Logs:** request paths carry capability links only, and Uvicorn's access log is off.
