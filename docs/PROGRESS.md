@@ -299,7 +299,13 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
-- 2026-11-27 — **Discount band limits and the household self-check (PR #21; release approved by the owner, not merged or deployed yet)**. Branch `Fluffy-SHIBAINU/tier-scope`, built on main with PR #20 (`waive:aaf4fd2`).
+- 2026-11-27 — **Discount band limits and the household self-check deployed** (owner's approval relayed 2026-11-27). Branch `Fluffy-SHIBAINU/tier-scope`, PR #21, deployed from its head `6176452` before the pull request merged into main (main had moved to `178448f`, PR #23, and #21 conflicted only in this file): a discount band can say it applies to full charges only or carry a condition, every reader says the limit, `waive atlas correct` can fill an empty field, and `waive atlas selfcheck` scores every published sheet at household sizes 1 to 8 (`docs/runbooks/atlas-baystate-tiers.md`).
+  - **Image:** `waive:6176452`, built on the VM as before. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed. Rollback: set it back to `waive:aaf4fd2` and `docker compose up -d app`.
+  - **Self-check:** `waive atlas selfcheck` on the live database read 1,448 published sheets and 58,312 cases, 0 failed, in 2.2 s.
+  - **Live checks:** /healthz ok; home, /atlas and two published hospital pages answer 200; all ten held hospitals still show the recheck notice; /stats published 1,447, Massachusetts 16; `WAIVE_REVIEW_REQUIRED_STATES=MA` and the scheduler states unchanged; the running image carries both the sent-date step and the typed path.
+  - **No sheet changed:** the Baystate tier file was not applied; `approve` and `release` were not run.
+
+- 2026-11-27 — **Discount band limits and the household self-check (PR #21; deployed from this branch, entry above)**. Branch `Fluffy-SHIBAINU/tier-scope`, built on main with PR #20 (`waive:aaf4fd2`).
   - A discount band can say it applies to full charges only (`applies_to: gross_charges`, Baystate's Exhibit 1) or carry a condition in plain words (Mass General Brigham's medical-expense rows). The result, check and atlas pages, the JSON, the packet and `rules/explain.py` say the limit. No message promises such a band lowers what an insured person owes, and a bill showing an insurance payment adds that it likely does not. A band without the new fields dumps and answers as before.
   - `waive atlas correct` can fill an empty field. `corrections-ma-baystate-tiers` (four hospitals; not Mercy) is prepared, not applied. The four are held; once the owner names a second reader the order is release, approve, correct (`docs/runbooks/atlas-baystate-tiers.md`).
   - `waive atlas selfcheck [--state XX] [--dir data/atlas]`: every published sheet at household sizes 1 to 8, around each of its own limits, against the HHS figure for that size. 1,251 exported sheets, 51,680 cases, 0 failed, 0.2 s.
