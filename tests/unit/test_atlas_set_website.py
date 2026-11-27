@@ -4,6 +4,7 @@ site). The registry keeps a domain only, so the page address lives in a resolved
 item with the website before, who and when; the held page's notice links it. Nothing else is
 written (docs/runbooks/atlas-guard-2026-11-27.md)."""
 
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -147,7 +148,7 @@ def test_the_command_needs_a_name_and_a_dry_run_writes_nothing(monkeypatch, tmp_
     before = counts()
     command = ["atlas", "set-website", "--ccn", "220031", "--url", PAGE]
     missing = CliRunner().invoke(app, command)
-    assert missing.exit_code == 2 and "--by" in missing.output
+    assert missing.exit_code == 2 and "--by" in re.sub(r"\x1b\[[0-9;]*m", "", missing.output)
     dry = CliRunner().invoke(app, [*command, "--by", "A. Person", "--dry-run"])
     assert dry.exit_code == 0, dry.output
     assert f"-> {PAGE} (domain baystatehealth.org" in dry.output

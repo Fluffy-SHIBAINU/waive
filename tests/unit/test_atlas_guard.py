@@ -4,6 +4,7 @@ the policy text, a version a machine path would publish is stored held with an o
 (docs/runbooks/atlas-guard-2026-11-27.md)."""
 
 import ast
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -248,7 +249,9 @@ def test_approve_needs_a_name_and_the_command_requires_by(gated, monkeypatch, tm
 
     command = ["atlas", "approve", "--ccn", "220031"]
     missing = CliRunner().invoke(app, command)
-    assert missing.exit_code == 2 and "--by" in missing.output  # no default name
+    assert missing.exit_code == 2 and "--by" in re.sub(
+        r"\x1b\[[0-9;]*m", "", missing.output
+    )  # no default name
     blank = CliRunner().invoke(app, [*command, "--by", " "])
     assert blank.exit_code == 1 and "--by" in blank.output
     dry = CliRunner().invoke(app, [*command, "--by", CHECKER, "--dry-run"])
