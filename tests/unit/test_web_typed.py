@@ -17,6 +17,7 @@ from waive.cases.service import view
 from waive.db import CaseRow, session_scope
 from waive.web.routes_senior import MAX_HOUSEHOLD
 
+from tests.unit.test_atlas_hold import hold_now
 from tests.unit.test_web_app import make_client
 from tests.unit.test_web_senior import HOSPITAL, FakeAI, photo, seeded_client
 
@@ -490,3 +491,33 @@ def test_see_enclosed_statement_only_where_the_packet_asks_for_the_statement():
     text = pdf_text(client.get(f"{base}/packet.pdf").content)
     assert "enclosed statement" in text
     assert "[ ] A copy of the hospital statement" in text
+
+
+def test_a_typed_case_for_a_hospital_on_hold_takes_the_under_review_path():
+    # PR #17's owner hold and the typed path together: no answer, no packet, no model call.
+    client, ai = typed_client()
+    engine = client.app.state.deps.engine
+    hold_now(engine, "229999")
+    base = start(client)
+    # The registry still lists the hospital, so it can be typed; the case just gets no answer.
+    assert '<option value="229999">' in client.get(f"{base}/type").text
+    result = type_through(
+        client,
+        base,
+        {"hospital_ccn": "229999", "statement_date": "2026-09-03", "amount_due": "1850"},
+        income={"amount": "1900"},
+    )
+    assert "Waive does not have a checked policy for this hospital yet." in result.text
+    assert "250%" not in result.text and "free care" not in result.text.lower()
+    review = client.get(base).text
+    assert "still being checked" in review and "Likely free care" not in review
+    assert "250%" not in review
+    # Nothing to approve, no form page, no packet.
+    approve = client.post(f"{base}/approve", follow_redirects=False)
+    assert approve.headers["location"] == base
+    assert client.get(f"{base}/form", follow_redirects=False).status_code == 303
+    assert client.get(f"{base}/packet.pdf").status_code == 404
+    with session_scope(engine) as session:
+        row = session.get(CaseRow, only_case(client))
+        assert row.status == "confirmed" and row.prediction is None
+    assert ai.calls == []

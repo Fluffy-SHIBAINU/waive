@@ -299,6 +299,12 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
+- 2026-11-27 — **Atlas hold and photo-step sentence deployed** (owner's approval relayed 2026-11-27). Branch `Fluffy-SHIBAINU/atlas-hold` (ede24b1) merged into main as PR #17 (3d6b2fc): `waive atlas hold` / `waive atlas release` take a published sheet off every public page behind a neutral recheck notice until it is rechecked (`docs/runbooks/atlas-hold.md`), and the photo step says where the photo goes instead of "Your bill stays private".
+  - **Image:** `waive:ede24b1`, built on the VM from `git archive` with the Dockerfile's two `--mount=type=cache` flags removed, as on 2026-11-22. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed, with no copy of the file. Rollback: set it back to `waive:2823233` and `docker compose up -d app`.
+  - **Holds:** `waive atlas hold` run for 220074, 220066 and 221302: published versions 8, 7 and 4 taken down.
+  - **Live checks:** the three atlas pages show the recheck notice and no percentage; their JSON is `under_review`; /stats published 1,457 → 1,454.
+  - **Open issue:** the notice for 220066 links to www.trinityhealthofne.org, the former owner's site.
+
 - 2026-11-22 — **Round 3 live-site fixes deployed** (user: "배포하자", after kindred-ai.dev went live from its main, 8da1b4d). Branch `fix/live-site-review-1121` (2823233, fast-forwarded into main): plain labels for every atlas field (keys only in the JSON download), atlas pages fit a 390px phone (labels above values, long words and names wrap, address fields and source links show the site's host name), signed out the ledger button goes to Kindred sign-in, footer Sign in and Sign out 52px, /favicon.ico, no em dashes in Waive's own public text (quoted policy text, document titles and facility names keep theirs).
   - **Image:** `waive:2823233`, built on the VM from `git archive` with the Dockerfile's two `--mount=type=cache` flags removed (no BuildKit there), as on 2026-11-21. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed, with no copy of the file (waive-data#15 is about copies of the key file). Rollback: set it back to `waive:aea0dcc` and `docker compose up -d app`.
   - **Live checks:** /atlas/050393, 230038, 010100 and 220029 are 390px wide at 390px (929, 909, 844 and 512px before); 34 live pages at 390 and 1280px: body 20px, smallest text 17px, buttons at least 52px, no field keys; /favicon.ico 200; /stats `hospitals` {total 2,741, nonprofit 2,703}.
