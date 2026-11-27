@@ -299,6 +299,11 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
+- 2026-11-27 — **Massachusetts quote corrections deployed** (owner's approval relayed 2026-11-27). Branch `Fluffy-SHIBAINU/atlas-quote-fixes` (22e23f2) merged into main as PR #18 (eb36577): `waive atlas correct` replaces the quote and source under a published value, the value unchanged, from a corrections file shipped in the image, and the atlas page shows a source's effective date beside it (`docs/runbooks/atlas-quote-corrections-2026-11-27.md`).
+  - **Image:** `waive:22e23f2`, built on the VM as before. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed. Rollback: set it back to `waive:4e2ecb2` and `docker compose up -d app`.
+  - **Corrections:** `waive atlas correct ma-2026-11-27` ran after a dry run that matched the PR report. All ten hospitals got one new published version: 220077 v6, 220016 v6, 220065 v4, 220030 v7, 220071 v7, 220119 v9, 220075 v5, 220101 v10, 220035 v7, 220083 v8.
+  - **Live checks:** the ten public JSON files show the new quote and source with the value unchanged; `effective_date` is 2026-01-01 on the Baystate and Mass General Brigham sources and empty on BID Needham's; the three held hospitals (220074, 220066, 221302) still show the recheck notice; published 1,454; /healthz ok.
+
 - 2026-11-27 — **Typed application, wording fixes and SSN scrub deployed** (owner's approval relayed 2026-11-27). Branch `Fluffy-SHIBAINU/typed-application` (4e2ecb2) merged into main as PR #16 (c103c31): "Type it in instead" finishes an application by typing the bill and income with no photo and no model call, SSN-shaped values are dropped on both paths, both photo steps say to cover any Social Security number, and `waive db scrub-ssn` clears SSN-shaped values from saved cases (`docs/runbooks/ssn-scrub.md`).
   - **Image:** `waive:4e2ecb2`, built on the VM from `git archive` with the Dockerfile's two `--mount=type=cache` flags removed, as before. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed. Rollback: set it back to `waive:ede24b1` and `docker compose up -d app`.
   - **Live checks:** /healthz 200; the three held hospitals (220074, 220066, 221302) still show the recheck notice; published 1,454. A test case showed "Type it in instead", the cover-your-SSN line and the new photo sentence, and was deleted.
