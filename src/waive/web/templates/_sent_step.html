@@ -1,0 +1,21 @@
+{# The optional "I sent it" step (2026-11-27): an approved FAP case under the full link only, never a nudge. `back` says which page the form returns to. #}
+<section id="sent" aria-labelledby="sent-title">
+<h2 id="sent-title">When you sent it</h2>
+<div class="card">
+  {% if sent %}<p class="big">You told us you sent your application to the hospital on {{ long_date(sent.on) }}.</p>{% endif %}
+  <p class="muted" id="sent-note">We use this date only to time your reminders and to learn how long applying takes. It doesn't tell the hospital anything.</p>
+  {% if sent_problem %}<p class="card big" id="sent-problem" role="alert">{{ sent_problem }}</p>{% endif %}
+  <form method="post" action="{{ links.sent }}" class="stack">
+    <input type="hidden" name="back" value="{{ back }}">
+    <label for="sent-on">I sent my application to the hospital on</label>
+    <input id="sent-on" name="on" type="date" value="{{ sent_typed or (sent.on.isoformat() if sent else today) }}" aria-describedby="sent-note{% if sent_problem %} sent-problem{% endif %}"{% if sent_problem %} aria-invalid="true" autofocus{% endif %}>
+    <button type="submit" class="btn">{% if sent %}Change the date{% else %}Save this date{% endif %}</button>
+  </form>
+  {% if sent %}
+  <form method="post" action="{{ links.unsent }}" class="stack">
+    <input type="hidden" name="back" value="{{ back }}">
+    <button type="submit" class="btn quiet">Remove this date</button>
+  </form>
+  {% endif %}
+</div>
+</section>
