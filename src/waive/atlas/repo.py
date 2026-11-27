@@ -126,7 +126,7 @@ def save_source(session: Session, doc: SourceDoc, text: str, ccn: str) -> Source
     return row
 
 
-def _to_source_doc(row: SourceDocRow) -> SourceDoc:
+def source_doc(row: SourceDocRow) -> SourceDoc:
     return SourceDoc(
         id=row.id,
         kind=row.kind,
@@ -142,7 +142,7 @@ def sources_for(session: Session, ccn: str) -> list[tuple[SourceDoc, str]]:
     hospital = session.get(HospitalRow, ccn)
     if hospital is None:
         return []
-    return [(_to_source_doc(row), row.text) for row in hospital.sources]
+    return [(source_doc(row), row.text) for row in hospital.sources]
 
 
 def latest_sheet(session: Session, ccn: str) -> tuple[ProcedureSheet, SheetRow] | None:
