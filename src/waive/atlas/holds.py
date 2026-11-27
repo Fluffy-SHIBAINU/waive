@@ -1,0 +1,105 @@
+"""Owner holds: take a hospital's published sheet off every public page until it is rechecked
+(`waive atlas hold`, `waive atlas release`; docs/runbooks/atlas-hold.md).
+
+A hold copies the newest sheet version into a new one with status held, so everything that reads
+the newest version (the atlas page, its JSON, the list and its counts, /start, cases and the
+packet, the exports) finds no published sheet. Nothing is deleted. While the hold lasts,
+repo.add_sheet_version stores any published version held, whichever path writes it. Release is
+the only way back: it publishes the version the hold blocked, when that is still the newest.
+"""
+
+from collections.abc import Sequence
+from datetime import datetime
+
+from sqlalchemy.orm import Session
+
+from waive.atlas import repo
+from waive.atlas.publish import diff_sheets, publish_sheet
+from waive.atlas.schema import ProcedureSheet, SheetStatus
+from waive.db import AtlasHoldRow, HospitalRow
+
+
+class UnknownHospitals(ValueError):
+    """CCNs the registry does not know: nothing was held or released."""
+
+
+def _known(session: Session, ccns: Sequence[str]) -> list[HospitalRow]:
+    """The hospitals, locked until the transaction ends, or UnknownHospitals naming every CCN
+    the registry lacks before anything is written."""
+    rows = [(ccn, repo.lock_hospital(session, ccn)) for ccn in ccns]
+    unknown = [ccn for ccn, row in rows if row is None]
+    if unknown:
+        raise UnknownHospitals(f"not in the registry: {', '.join(unknown)}; nothing was changed")
+    return [row for _, row in rows if row is not None]
+
+
+def hold(session: Session, ccns: Sequence[str], reason: str, by: str, now: datetime) -> list[str]:
+    """Hold every hospital in `ccns`, in the caller's transaction: one unknown CCN raises before
+    any write, so the call holds all of them or none. One line per hospital says what changed."""
+    if not reason.strip():
+        raise ValueError("a hold needs a reason")
+    lines = []
+    for hospital in _known(session, list(dict.fromkeys(ccns))):
+        label = f"{hospital.ccn} {hospital.name}"
+        current = repo.open_hold(session, hospital.ccn)
+        if current is not None:
+            lines.append(f"{label}: already on hold since {current.held_at:%Y-%m-%d}; unchanged")
+            continue
+        row = AtlasHoldRow(ccn=hospital.ccn, reason=reason, held_by=by, held_at=now)
+        session.add(row)
+        session.flush()
+        latest = repo.latest_sheet(session, hospital.ccn)
+        if latest is None:
+            lines.append(f"{label}: held; it has no sheet yet")
+            continue
+        sheet = latest[0]
+        if sheet.status is not SheetStatus.PUBLISHED:
+            lines.append(f"{label}: held; version {sheet.version} was already {sheet.status.value}")
+            continue
+        written = publish_sheet(session, sheet.model_copy(update={"status": SheetStatus.HELD}))
+        if written is None:  # cannot happen: the status changes, so the diff is never empty
+            raise RuntimeError(f"{hospital.ccn}: the held version was not written")
+        row.blocked_version = written.version
+        lines.append(
+            f"{label}: held; published version {sheet.version} taken down, "
+            f"version {written.version} stored held"
+        )
+    return lines
+
+
+def _last_published(session: Session, ccn: str) -> ProcedureSheet | None:
+    for row in repo.sheet_versions(session, ccn):
+        if row.status == SheetStatus.PUBLISHED.value:
+            return ProcedureSheet.model_validate(row.body)
+    return None
+
+
+def release(session: Session, ccn: str, by: str, now: datetime) -> str:
+    """End the hospital's hold. The version it blocked is published again when it is still the
+    newest; a newer one the pipeline held for a reason of its own stays held."""
+    [hospital] = _known(session, [ccn])
+    label = f"{hospital.ccn} {hospital.name}"
+    row = repo.open_hold(session, ccn)
+    if row is None:
+        return f"{label}: not on hold; unchanged"
+    row.released_at, row.released_by = now, by
+    blocked = row.blocked_version
+    session.flush()
+    latest = repo.latest_sheet(session, ccn)
+    if latest is None:
+        return f"{label}: released; it has no sheet, nothing published"
+    sheet = latest[0]
+    if blocked != sheet.version:
+        return (
+            f"{label}: released; nothing published: version {sheet.version} is "
+            f"{sheet.status.value} by the pipeline, an admin decides"
+        )
+    before = _last_published(session, ccn)
+    restored = sheet.model_copy(update={"status": SheetStatus.PUBLISHED})
+    written = publish_sheet(session, restored)
+    version = written.version if written is not None else sheet.version
+    if before is not None and not diff_sheets(before, restored):
+        origin = f"the sheet published before the hold (version {before.version})"
+    else:
+        origin = f"the sheet built while on hold (version {sheet.version})"
+    return f"{label}: released; version {version} published: {origin}"

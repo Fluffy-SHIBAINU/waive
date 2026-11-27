@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from waive.atlas import repo
+from waive.atlas.discover import domain_unconfirmed
 from waive.atlas.schema import SheetStatus
 from waive.atlas.skiplist import EVE_SKIP, plain_reason
 from waive.db import HospitalRow, session_scope
@@ -35,6 +36,16 @@ def _not_checked(session, hospital: HospitalRow) -> dict[str, str | None]:
         "status": "not scouted" if items else "none",
         "cause": cause,
     }
+
+
+def _own_website(hospital: HospitalRow) -> str | None:
+    """The host of the hospital's website as the registry knows it, for the recheck notice; None
+    when it has none, or discovery matched it unsure and nobody confirmed it (the website check
+    links the same `www.` address)."""
+    domain = hospital.website_domain
+    if not domain or domain_unconfirmed(domain, hospital.domain_confidence):
+        return None
+    return domain if domain.startswith("www.") else f"www.{domain}"
 
 
 def _under_review(hospital: HospitalRow) -> dict[str, str]:
@@ -99,7 +110,9 @@ def atlas_json(request: Request, ccn: str) -> JSONResponse:
         hospital = repo.get_hospital(session, ccn)
         if hospital is None or repo.latest_sheet(session, ccn) is None:
             raise KeyError(ccn)
-        return JSONResponse({**_under_review(hospital), "ledger": ledger_json(session, ccn)})
+        # On hold (`waive atlas hold`) the ledger goes too: it can carry the old sheet's limit.
+        ledger = None if repo.open_hold(session, ccn) else ledger_json(session, ccn)
+        return JSONResponse({**_under_review(hospital), "ledger": ledger})
 
 
 @router.get("/atlas/{ccn}", response_class=HTMLResponse)
@@ -115,11 +128,14 @@ def atlas_sheet(request: Request, ccn: str) -> HTMLResponse:
                 return render(
                     request, "atlas_not_checked.html", hospital=_not_checked(session, hospital)
                 )
+            held = repo.open_hold(session, ccn) is not None
             return render(
                 request,
                 "atlas_under_review.html",
                 hospital=_under_review(hospital),
-                ledger=ledger_view(session, ccn),
+                ledger=None if held else ledger_view(session, ccn),
+                held=held,
+                website=_own_website(hospital) if held else None,
             )
         sheet, row = found
         sources = {s.id: s for s in sheet.sources}

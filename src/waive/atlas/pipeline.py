@@ -117,6 +117,15 @@ class BuildResult:
     notes: list[str] = field(default_factory=list)
 
 
+def _settle(session: Session, result: BuildResult, status: SheetStatus) -> None:
+    """The outcome as stored: a hospital on hold (`waive atlas hold`) has a published sheet stored
+    held (repo.add_sheet_version), and the note says why."""
+    on_hold = status is SheetStatus.PUBLISHED and repo.open_hold(session, result.ccn) is not None
+    if on_hold:
+        result.notes.append("on hold: stored held; `waive atlas release` publishes it")
+    result.outcome = "published" if status is SheetStatus.PUBLISHED and not on_hold else "held"
+
+
 def carry_over_state_programs(
     sheet: ProcedureSheet, previous: ProcedureSheet, set_aside: Collection[str] = ()
 ) -> ProcedureSheet:
@@ -1743,7 +1752,7 @@ def build_hospital(
         _hold_for_domain(session, row, unconfirmed, holds, result)
     status = decide_status(sheet, conflicts, holds, ruled)
     published = publish_sheet(session, sheet.model_copy(update={"status": status}))
-    result.outcome = "published" if status.value == "published" else "held"
+    _settle(session, result, status)
     result.version = (
         published.version
         if published
@@ -1949,7 +1958,7 @@ def withdraw_rejected(
     for row in rows:
         if repo.is_demo(row.ccn):
             continue
-        latest = repo.latest_sheet(session, row.ccn)
+        latest = repo.intended_sheet(session, row.ccn)
         if latest is None:
             continue
         sheet = latest[0]
@@ -2017,7 +2026,7 @@ def withdraw_rejected(
                 session, row.ccn, "recheck", {**detail, **_audit_detail(upheld, report.rejected)}
             )
         published = publish_sheet(session, withdrawn.model_copy(update={"status": status}))
-        result.outcome = "published" if status is SheetStatus.PUBLISHED else "held"
+        _settle(session, result, status)
         result.version = published.version if published else sheet.version
         results.append(result)
         session.commit()
@@ -2171,7 +2180,7 @@ def confirm_domain(session: Session, ccn: str, domain: str) -> BuildResult:
     result.notes.extend(inconsistent)
     status = decide_status(reverified, disputed, holds, ruled)
     published = publish_sheet(session, reverified.model_copy(update={"status": status}))
-    result.outcome = "published" if status is SheetStatus.PUBLISHED else "held"
+    _settle(session, result, status)
     result.version = published.version if published else sheet.version
     return result
 

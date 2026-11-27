@@ -111,6 +111,25 @@ class SheetRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class AtlasHoldRow(Base):
+    """An owner's hold on a hospital (`waive atlas hold`): while `released_at` is empty its sheet
+    is stored held, whatever writes it (repo.add_sheet_version), so nothing republishes it until
+    `waive atlas release`. Rows stay after release as the record of who held what, when and why.
+    `blocked_version` is the newest version the hold kept from being published, or None when the
+    newest version is held for a reason of the pipeline's own; release publishes only that one."""
+
+    __tablename__ = "atlas_holds"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ccn: Mapped[str] = mapped_column(ForeignKey("hospitals.ccn"), index=True)
+    reason: Mapped[str] = mapped_column(Text)
+    held_by: Mapped[str] = mapped_column(String(200))
+    held_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    blocked_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    released_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class ReviewItemRow(Base):
     __tablename__ = "review_items"
 

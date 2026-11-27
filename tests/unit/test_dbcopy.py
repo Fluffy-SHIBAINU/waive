@@ -52,6 +52,7 @@ COPY_ORDER = [
     "reported_evidence",
     "review_items",
     "source_docs",
+    "atlas_holds",
     "hospital_ids",
     "hospital_sources",
     "ledger_cost_reports",
@@ -277,6 +278,7 @@ def test_every_copied_table_arrives_with_its_ids_and_values(tmp_path):
         "source_docs": 2,
         "hospital_sources": 2,
         "sheets": 2,
+        "atlas_holds": 0,
         **LEDGER_EMPTY,
     }
     for name in COPIED_TABLES:
@@ -500,7 +502,14 @@ def test_postgresql_sequences_move_past_the_copied_ids():
     assert ran == [
         f"SELECT setval(pg_get_serial_sequence('{name}', 'id'), "
         f"COALESCE((SELECT MAX(id) FROM {name}), 0) + 1, false)"
-        for name in ("contributions", "reported_evidence", "review_items", "sheets", "usage_events")
+        for name in (
+            "contributions",
+            "reported_evidence",
+            "review_items",
+            "atlas_holds",
+            "sheets",
+            "usage_events",
+        )
     ]  # text keys (hospitals, source_docs, hospital_sources) have no sequence
 
 

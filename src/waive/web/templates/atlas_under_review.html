@@ -3,7 +3,12 @@
 {% block content %}
 <h1>{{ hospital.name }}</h1>
 <p class="muted">{{ hospital.city }}, {{ hospital.state }} · <a href="/atlas/{{ hospital.ccn }}.json">JSON</a></p>
+{% if held %}
+<p class="card status-unknown big">We are rechecking this hospital's financial assistance policy, so no figures are shown right now.</p>
+{% if website %}<p>For current information, see the hospital's own website: <a href="https://{{ website }}" rel="noopener noreferrer">{{ website }}</a></p>{% endif %}
+{% else %}
 <p class="card status-unknown big">Under review. Waive is still checking this hospital's financial assistance policy, so no figures are shown yet.</p>
+{% endif %}
 {% include "_ledger_block.html" %}
 <p><a href="/atlas">All hospitals</a></p>
 {% endblock %}

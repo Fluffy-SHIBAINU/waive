@@ -100,7 +100,7 @@ def run_overlay(session: Session, gateway: TavilyGateway, state: str, today: dat
     source, text = fetched
     updated = 0
     for row in repo.list_hospitals(session, state=state):
-        found = repo.latest_sheet(session, row.ccn)
+        found = repo.intended_sheet(session, row.ccn)
         if found is None:
             continue
         sheet, _ = found

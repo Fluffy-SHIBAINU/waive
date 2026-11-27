@@ -18,6 +18,7 @@ from waive.atlas.eve_import import stored_ruling
 from waive.atlas.states import US_STATES
 from waive.cli import app
 from waive.db import (
+    AtlasHoldRow,
     ContributionRow,
     HospitalRow,
     ReportedEvidenceRow,
@@ -352,6 +353,7 @@ def test_the_tables_it_writes_and_the_ones_it_leaves_alone():
     )
     # A table added to COPIED_TABLES lands here until someone decides how a state copy treats it.
     assert STATE_LEFT_ALONE == {
+        "atlas_holds",  # a hospital on hold there is skipped instead
         "contributions",
         "reported_evidence",
         "hospital_ids",
@@ -1092,3 +1094,14 @@ def test_a_conflict_is_printed_and_nothing_is_written(local, vm):
     assert result.exit_code == 1
     assert "fap-ak" in result.output and "nothing was written" in result.output
     assert snapshot(vm) == before
+
+
+def test_a_hospital_on_hold_there_is_skipped(mac, vm):
+    # `waive atlas hold` on the target: a copy would put the source's published sheet back.
+    with session_scope(vm) as session:
+        session.add(AtlasHoldRow(ccn=AK, reason="rechecking", held_by="owner", held_at=VM_DAY))
+    before = rows_of(vm, [AK])
+    report = copy_states(mac, vm, ["AK"])
+    assert AK in report.hospitals_skipped and rows_of(vm, [AK]) == before
+    assert AK not in report.newly_public
+    assert without_id(vm, "sheets", AK_NEW) == without_id(mac, "sheets", AK_NEW)  # the rest go
