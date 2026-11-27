@@ -11,12 +11,15 @@ import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from waive.ai.client import AIOutputError, ZDRRequired
+from waive.atlas import repo
+from waive.cases.extract import drop_ssn
 from waive.cases.images import ImageError
 from waive.cases.service import (
     CaseContext,
@@ -28,6 +31,7 @@ from waive.cases.service import (
     set_income,
     submit_bill,
     submit_income_letter,
+    type_bill,
     view,
 )
 from waive.cases.vault import Scope
@@ -61,6 +65,8 @@ def flow_links(token: str, *, full: bool) -> dict[str, str]:
     if full:
         links.update(
             review=base,
+            # "Type it in instead": the bill typed, no photo (only the full link can type).
+            type=f"{base}/type",
             correct=f"{base}/correct",
             approve=f"{base}/approve",
             form=f"{base}/form",
@@ -289,6 +295,80 @@ def senior_confirm(request: Request, token: str, answer: str = Form(...)):
         return case.wait("fix")
 
 
+def _typed(text: str) -> str:
+    """A typed value with anything shaped like a Social Security number dropped (blank)."""
+    return drop_ssn(text.strip()) or ""
+
+
+def _type_page(case: Step, problem: str = "", values: dict[str, str] | None = None) -> HTMLResponse:
+    """The typed bill's form: the registry's hospitals in the case's state, filled with what was
+    just sent (after a problem) or with the bill typed before (on a second visit)."""
+    shown = case.view()
+    if values is None:
+        bill = shown.bill if shown.typed else None
+        values = {"hospital_ccn": shown.ccn or ""}
+        if bill is not None:
+            values.update(
+                statement_date=str(bill.statement_date or ""),
+                account_reference=bill.account_reference or "",
+                amount_due="" if bill.amount_due is None else str(bill.amount_due),
+            )
+    hospitals = repo.list_hospitals(case.ctx.session, state=shown.state)
+    return case.page("senior_type.html", shown, hospitals=hospitals, values=values, problem=problem)
+
+
+@router.get("/c/{token}/type", response_class=HTMLResponse)
+def typed_bill_form(request: Request, token: str):
+    """The "Type it in instead" step: the bill's details typed, for whoever would rather not
+    send a photo. Only the full link has it; the photo-only link stays photo-only."""
+    with opened(request, token) as case:
+        if _locked(case.view()):
+            return case.to("result")
+        return _type_page(case)
+
+
+@router.post("/c/{token}/type", response_class=HTMLResponse)
+def typed_bill(
+    request: Request,
+    token: str,
+    hospital_ccn: str = Form(""),
+    statement_date: str = Form(""),
+    account_reference: str = Form(""),
+    amount_due: str = Form(""),
+):
+    """No photo and no model call: what was typed goes into the sealed case as the bill, and
+    the household question comes next. Only the hospital is needed; a line left blank stays
+    blank and the packet says "see enclosed statement" for it."""
+    with opened(request, token) as case:
+        if _locked(case.view()):
+            return case.to("result")
+        sent = {
+            "hospital_ccn": hospital_ccn.strip(),
+            "statement_date": statement_date.strip(),
+            "account_reference": _typed(account_reference),
+            "amount_due": _typed(amount_due),
+        }
+        if not sent["hospital_ccn"]:
+            return _type_page(case, "Please choose the hospital from the list.", sent)
+        typed: dict[str, str] = {}
+        if when := sent["statement_date"]:
+            try:
+                typed["statement_date"] = date.fromisoformat(when).isoformat()
+            except ValueError:
+                problem = "Please pick the statement date again, or leave it blank."
+                return _type_page(case, problem, sent)
+        if amount := sent["amount_due"]:
+            value = to_decimal(amount)
+            if value is None or value < 0:
+                problem = "Please type the amount due as a number, like 1850."
+                return _type_page(case, problem, sent)
+            typed["amount_due"] = str(value)
+        if account := sent["account_reference"][:40]:
+            typed["account_reference"] = account
+        type_bill(case.ctx, case.case_id, sent["hospital_ccn"], typed)
+        return case.to("household")
+
+
 def _programs(answer: str, card: str) -> tuple[str, ...]:
     """The household form's program answer: only the values its buttons offer reach the sealed
     case (review of 9.12); anything else, including "none", is no program."""
@@ -309,16 +389,44 @@ def senior_household_form(request: Request, token: str):
         return case.page("senior_household.html", shown)
 
 
+# The most people the household questions take, here and on the check page's fix form.
+MAX_HOUSEHOLD = 20
+
+
+def household_size(size: str, more: str) -> int | None:
+    """The household form's answer: one of the buttons 1 to 8, or the number typed for "More
+    than 8" (a number in that box wins whichever button is picked). None when it is neither."""
+    if more.strip():
+        text, low = more.strip(), 9
+    else:
+        text, low = size.strip(), 1
+    if not re.fullmatch(r"[0-9]{1,3}", text):
+        return None
+    number = int(text)
+    return number if low <= number <= MAX_HOUSEHOLD else None
+
+
 @both("POST", "/household")
 def senior_household(
-    request: Request, token: str, size: int = Form(...), programs: str = Form("none")
+    request: Request,
+    token: str,
+    size: str = Form("1"),
+    more: str = Form(""),
+    programs: str = Form("none"),
 ):
     with opened(request, token) as case:
         shown = case.view()
         if _locked(shown):
             return case.to("result")
+        people = household_size(size, more)
+        if people is None:
+            return case.page(
+                "senior_household.html",
+                shown,
+                problem=f"For more than 8 people, please type how many, from 9 to {MAX_HOUSEHOLD}.",
+            )
         chosen = _programs(programs, medicaid_name(shown.state))
-        set_household(case.ctx, case.case_id, size, shown.annual_income, chosen)
+        set_household(case.ctx, case.case_id, people, shown.annual_income, chosen)
         if cost_sharing_protected(chosen):
             # A QMB or Medicaid card answers the case by itself: no income is needed (9.12).
             return case.to("result")
@@ -341,20 +449,25 @@ async def senior_income(
     photo: UploadFile | None = File(None),  # noqa: B008
     skip: str | None = Form(None),
     monthly: str = Form(""),
+    amount: str = Form(""),
+    period: str = Form("month"),
 ):
     data = await photo.read() if photo is not None and photo.filename else b""
+    # The photo path's box is per month; the typed path's (`amount`) says month or year.
+    typed = _typed(monthly or amount)
     with opened(request, token) as case:
         if _locked(case.view()):
             return case.to("result")
-        if case.flow.full and monthly.strip():
+        if case.flow.full and typed:
             # One link, no helper to fill the income in later: the amount can be typed here.
-            amount = to_decimal(monthly)
-            if amount is None or amount < 0:
+            value = to_decimal(typed)
+            if value is None or value < 0:
                 return case.page(
                     "senior_income.html",
                     problem="Please type the amount as a number, like 1900.",
                 )
-            set_income(case.ctx, case.case_id, amount * 12)
+            yearly = amount and not monthly and period == "year"
+            set_income(case.ctx, case.case_id, value if yearly else value * 12)
         elif data and case.ctx.ai is not None:
             try:
                 submit_income_letter(case.ctx, case.case_id, data)

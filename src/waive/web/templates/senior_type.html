@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Type in your bill{% endblock %}
+{% block content %}
+<h1>Type in your bill</h1>
+{% if problem %}<p class="card big">{{ problem }}</p>{% endif %}
+<p class="big">Copy what you can from the bill. Only the hospital is needed. Leave a line blank if you cannot find it.</p>
+<form method="post" action="{{ links.type }}" class="stack">
+  <label for="hospital_ccn">Hospital</label>
+  <select id="hospital_ccn" name="hospital_ccn" required>
+    <option value="">Choose the hospital</option>
+    {%- for hospital in hospitals %}
+    <option value="{{ hospital.ccn }}"{% if hospital.ccn == values.hospital_ccn %} selected{% endif %}>{{ hospital.name }}{% if hospital.city %}, {{ hospital.city }}{% endif %}</option>
+    {%- endfor %}
+  </select>
+  <label for="statement_date">Statement date, if you have it</label>
+  <input id="statement_date" name="statement_date" type="date" value="{{ values.statement_date }}">
+  <label for="account_reference">Account number, if you have it</label>
+  <input id="account_reference" name="account_reference" maxlength="40" autocomplete="off" aria-describedby="account-hint" value="{{ values.account_reference }}">
+  <p id="account-hint" class="hint muted">The number the hospital gives this bill. Not your Social Security number: Waive never asks for it.</p>
+  <label for="amount_due">Amount due in dollars, if you have it</label>
+  <input id="amount_due" name="amount_due" inputmode="decimal" autocomplete="off" value="{{ values.amount_due }}">
+  <button type="submit" class="btn primary">Next</button>
+</form>
+<p><a href="{{ links.bill }}" class="btn quiet">Take a photo instead</a></p>
+<p class="muted">No photo is needed. What you type is only used to check the hospital's rules.</p>
+{% endblock %}

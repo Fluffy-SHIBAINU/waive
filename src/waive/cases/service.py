@@ -104,6 +104,8 @@ class CaseView:
     next_step: NextStep = "fap"
     # Who sent a bill the policy does not cover.
     payee_name: str | None = None
+    # The bill was typed in, not photographed: the income step asks for no letter either.
+    typed: bool = False
 
 
 @dataclass(frozen=True)
@@ -309,6 +311,7 @@ def _evaluate(ctx: CaseContext, row: CaseRow, sealed: dict[str, Any]) -> CaseVie
         else None,
         warnings=tuple(sealed.get("image_warnings", [])),
         needs_scouting=bool(sealed.get("needs_scouting")),
+        typed=bool(sealed.get("typed")),
     )
     if row.ccn:
         hospital = repo.get_hospital(ctx.session, row.ccn)
@@ -459,6 +462,7 @@ def submit_bill(
     sealed["bill"] = extract.model_dump(mode="json")
     sealed["candidates"] = [c.__dict__ for c in candidates]
     sealed["image_warnings"] = list(prepared.warnings)
+    sealed.pop("typed", None)  # a photo after typing puts the case back on the photo path
     if candidates and is_confident(candidates):
         row.ccn = candidates[0].ccn
         sealed["needs_scouting"] = False
@@ -470,6 +474,32 @@ def submit_bill(
         sealed["needs_scouting"] = True
         request_scouting(ctx.session, row, extract)
     row.status = "bill_read"
+    _save(ctx, row, sealed)
+    return _evaluate(ctx, row, sealed)
+
+
+def type_bill(ctx: CaseContext, case_id: str, ccn: str, typed: dict[str, Any]) -> CaseView:
+    """The bill typed in instead of photographed ("Type it in instead"): no photo and no model
+    call. The hospital comes from the registry; `typed` holds what else the person filled in
+    (statement date, account number, amount due), stored in the sealed blob like a bill read
+    from a photo. It replaces any bill read before and needs no read-back: the person typed it."""
+    row = _row(ctx, case_id)
+    _unlocked(row, allow_approved=False)
+    hospital = repo.get_hospital(ctx.session, ccn)
+    if hospital is None:
+        raise KeyError(ccn)  # only registry hospitals, as in confirm_bill
+    sealed = _load(ctx, row)
+    bill = BillExtract.model_validate({**typed, "hospital_name": hospital.name})
+    sealed.update(
+        bill=bill.model_dump(mode="json"),
+        candidates=[],
+        image_warnings=[],
+        needs_scouting=False,
+        typed=True,
+    )
+    row.ccn = hospital.ccn
+    withdraw_scouting(ctx.session, row.id)  # a photo read earlier may have asked the scouts
+    row.status = "confirmed"
     _save(ctx, row, sealed)
     return _evaluate(ctx, row, sealed)
 

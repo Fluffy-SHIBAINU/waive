@@ -79,7 +79,7 @@
   <input id="first_statement_date" name="first_statement_date" type="date" value="{{ case.bill.first_statement_date if case.bill and case.bill.first_statement_date else '' }}">
   <label class="check"><input type="checkbox" name="is_first_statement" value="yes"> This statement is the first bill for this visit</label>
   <label for="size">People in the household</label>
-  <input id="size" name="size" type="number" min="1" max="12" value="{{ case.household_size or 1 }}">
+  <input id="size" name="size" type="number" min="1" max="20" value="{{ case.household_size or 1 }}">
   <label for="annual_income">Yearly household income (dollars)</label>
   <input id="annual_income" name="annual_income" inputmode="decimal" value="{{ case.annual_income or '' }}">
   <label for="programs">Programs (for example {{ card }}, QMB, SNAP)</label>

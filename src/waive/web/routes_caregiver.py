@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from waive.atlas import repo
 from waive.auth.accounts import link_case
+from waive.cases.extract import drop_ssn
 from waive.cases.packet import build_packet, packet_data
 from waive.cases.reminders import build_ics, reminder_events
 from waive.cases.service import (
@@ -164,6 +165,8 @@ def caregiver_correct(
         ctx = deps.context(session)
         row = authorize(ctx, token, "caregiver")
         corrections: dict = {}
+        # Typed values shaped like a Social Security number are dropped, never saved.
+        amount_due, annual_income = drop_ssn(amount_due) or "", drop_ssn(annual_income) or ""
         amount = to_decimal(amount_due)
         if amount is not None:
             corrections["amount_due"] = str(amount)
@@ -177,7 +180,7 @@ def caregiver_correct(
             corrections["is_first_statement"] = True
         # The caregiver may re-correct and re-approve; the senior link may not (see _unlocked).
         confirm_bill(ctx, row.id, corrections, ccn=hospital_ccn or None, allow_approved=True)
-        chosen = tuple(p.strip() for p in programs.split(",") if p.strip())
+        chosen = tuple(p.strip() for p in programs.split(",") if drop_ssn(p.strip()))
         set_household(ctx, row.id, size, to_decimal(annual_income), chosen, allow_approved=True)
     return RedirectResponse(caregiver_links(token)["review"], status_code=303)
 
