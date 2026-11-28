@@ -49,7 +49,9 @@ def limited_sheet(applies_to=TierScope.GROSS_CHARGES, condition=None) -> Procedu
 
 
 def words_per_sentence(message: str) -> list[int]:
-    return [len(part.split()) for part in re.split(r"[.!?]\s*", message) if part]
+    """Words in each of Waive's own sentences; the policy's words quoted in one are as written."""
+    own = re.sub(r'The policy says: "[^"]*"', "", message)
+    return [len(part.split()) for part in re.split(r"[.!?]\s*", own) if part.strip()]
 
 
 # Schema

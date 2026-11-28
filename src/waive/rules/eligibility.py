@@ -1,14 +1,56 @@
 """Deterministic eligibility check against a procedure sheet (spec section 9, step 6)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
-from waive.atlas.schema import Cited, ProcedureSheet, TierScope
+from waive.atlas.schema import (
+    ABOVE_TABLE_ROUTES,
+    COST_SHARING_CONDITION,
+    COUNSELING_CONDITION,
+    POLICY_CONDITIONS,
+    STATE_FIRST_CONDITION,
+    Cited,
+    ProcedureSheet,
+    TierScope,
+    residency_condition,
+)
+from waive.atlas.verify import shown_quote
 from waive.rules.fpl import fpl_percent
 
 ASSET_WARNING = "This hospital also looks at savings and other assets."
+# The hospital's own program takes the state's application (schema.Programs.state_first).
+STATE_FIRST_PATH = "programs.state_first"
+# The counties the hospital's own program is for (schema.Eligibility.residency_counties).
+RESIDENCY_PATH = "eligibility.residency_counties"
+# Not for people eligible for employer or State Program coverage (Eligibility.other_coverage_excluded).
+OTHER_COVERAGE_PATH = "eligibility.other_coverage_excluded"
+# The answers to "Which county do you live in?" besides a listed county, and to "Can you get
+# health insurance through a job, yours or a family member's?" (asked where the sheet has
+# Eligibility.other_coverage_excluded). "I'm not sure" is UNSURE for both.
+COUNTY_OTHER = "other"
+UNSURE = COUNTY_UNSURE = "unsure"
+EMPLOYER_YES = "yes"
+EMPLOYER_NO = "no"
+COUNTY_MISSING = "the county you live in"
+EMPLOYER_MISSING = "whether you can get health insurance through a job"
+# Final approval by the hospital (Eligibility.approval_required, Baystate page 10): an answer on
+# such a sheet says what the table shows for people who qualify, never how likely help is.
+APPROVAL_PATH = "eligibility.approval_required"
+COST_SHARING_PATH = "eligibility.cost_sharing_scope"
+ABOVE_TABLE_PATH = "eligibility.above_table_routes"
+# Answered "Yes" to the job-coverage question: no positive answer from this program, and never a
+# flat "not eligible" (the owner's wording of 2026-11-27, to confirm; keep it in this one place).
+EMPLOYER_YES_TEXT = (
+    'This program may not be available to you. The policy says: "{quote}" You can still apply '
+    "and ask the hospital."
+)
+# shortcut: names Massachusetts' programs, the only state with a sheet that lists counties.
+OTHER_ROUTES = (
+    "Massachusetts residents can still apply to MassHealth or the Health Safety Net.",
+    "You can also ask the hospital's billing office about a payment plan.",
+)
 # The bill shows an insurance payment and the band comes off full charges only (TierScope).
 INSURED_WARNING = (
     "The bill shows a payment from insurance, so what is left is likely co-payments, "
@@ -39,6 +81,12 @@ class Household:
     # Waive asks no insurance question: True when the bill shows an insurance payment, False only
     # when known uninsured, None when it cannot tell.
     insured: bool | None = None
+    # The answer to "Which county do you live in?", asked only when the sheet lists counties: a
+    # listed county, COUNTY_OTHER or COUNTY_UNSURE; None when it was not asked.
+    county: str | None = None
+    # The answer to the job-coverage question, asked only when the sheet excludes people who can
+    # get employer coverage: EMPLOYER_YES, EMPLOYER_NO or UNSURE; None when it was not asked.
+    employer: str | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +108,23 @@ class EligibilityResult:
     # The matched band's limits in plain words (DiscountTier.limit): the discount may not reduce
     # what this person owes, so no message may promise that it does.
     limit: str | None = None
+    # Conditions of the hospital's own program Waive cannot check (where the patient lives, the
+    # state application first), each with its quote: every reader says them beside the tier.
+    conditions: tuple[Reason, ...] = ()
+
+    @property
+    def state_first(self) -> bool:
+        """The hospital's own program takes the state's application, with no form of its own."""
+        return any(reason.field_path == STATE_FIRST_PATH for reason in self.conditions)
+
+    # The conditions Waive asks about that this case has not answered (a case from before the
+    # questions): the answer reads "Possible" until they are.
+    unanswered: tuple[str, ...] = ()
+
+    @property
+    def needs_approval(self) -> bool:
+        """The hospital gives final approval (Baystate page 10): say what its table shows."""
+        return any(reason.field_path == APPROVAL_PATH for reason in self.conditions)
 
 
 def _reason(text: str, path: str, cited: Cited[Any]) -> Reason:
@@ -93,7 +158,155 @@ def _under_ceiling(
     )
 
 
+# The answers that say help is likely; a condition of the hospital's program goes beside each.
+HELP_TIERS = (Tier.FREE, Tier.DISCOUNT, Tier.ASSISTANCE)
+
+
+def program_conditions(sheet: ProcedureSheet) -> tuple[Reason, ...]:
+    """The sheet's conditions of the hospital's own program, as plain sentences with quotes."""
+    found = []
+    counties = sheet.eligibility.residency_counties
+    if counties is not None and counties.value:
+        text = residency_condition(counties.value)
+        found.append(_reason(text, RESIDENCY_PATH, counties))
+    first = sheet.programs.state_first
+    if first is not None and first.value:
+        found.append(_reason(STATE_FIRST_CONDITION, STATE_FIRST_PATH, first))
+    for path in POLICY_CONDITIONS:
+        cited = getattr(sheet.eligibility, path.split(".")[1])
+        if cited is not None and cited.value:
+            found.append(_reason(condition_text(path, cited), path, cited))
+    return tuple(found)
+
+
+def condition_text(path: str, cited: Cited[Any]) -> str:
+    """The condition's sentence; one said in the policy's own words takes the field's quote."""
+    return POLICY_CONDITIONS[path].format(quote=shown_quote(cited.quote or ""))
+
+
+INCOME_PATHS = ("eligibility.free_care_max_fpl", "eligibility.discount_tiers")
+
+
+def _above_table(sheet: ProcedureSheet, result: EligibilityResult) -> EligibilityResult | None:
+    """Above the top of a table whose policy names other routes (Baystate, page 10 (g) and page
+    9): the table has no row there, which is not a "not eligible"."""
+    routes = sheet.eligibility.above_table_routes
+    if not (
+        routes is not None
+        and routes.value
+        and result.tier is Tier.NOT_ELIGIBLE
+        and result.reasons
+        and result.reasons[0].field_path in INCOME_PATHS
+    ):
+        return None
+    rules = sheet.eligibility
+    tops = (
+        [tier.max_fpl_inclusive for tier in rules.discount_tiers.value]
+        if rules.discount_tiers
+        else []
+    )
+    top = max([*tops, *([rules.free_care_max_fpl.value] if rules.free_care_max_fpl else [])])
+    text = f"The hospital's table has no row above {top:.0f}%. {ABOVE_TABLE_ROUTES}"
+    return EligibilityResult(
+        Tier.UNKNOWN, result.fpl_percent, reasons=(_reason(text, ABOVE_TABLE_PATH, routes),)
+    )
+
+
 def evaluate_eligibility(sheet: ProcedureSheet, household: Household) -> EligibilityResult:
+    result = _evaluate(sheet, household)
+    if (above := _above_table(sheet, result)) is not None:
+        return above
+    # Every path, the presumptive one included; the tier and the numbers stay as they are.
+    if result.tier not in HELP_TIERS or not (conditions := program_conditions(sheet)):
+        return result
+    # The patient's answers to the conditions Waive asks about (county, job coverage): each
+    # meets its condition, rules this program out, or leaves it open. Unasked, it stays a
+    # condition. The state-program half of page 9's exclusion is never asked: it stays one.
+    met: list[Reason] = []
+    failed: list[Reason] = []
+    unsure: list[Reason] = []
+    missing: list[str] = []
+    rules = sheet.eligibility
+    counties = rules.residency_counties
+    if counties is not None and counties.value and household.county is not None:
+        area = residency_condition(counties.value)
+        if household.county in counties.value:
+            met.append(
+                _reason(f"Lives in {household.county} County. {area}", RESIDENCY_PATH, counties)
+            )
+        elif household.county == UNSURE:
+            unsure.append(_reason(area, RESIDENCY_PATH, counties))
+            missing.append(COUNTY_MISSING)
+            office = sheet.apply.counseling_office
+            if office is not None and office.value:
+                unsure.append(_reason(COUNSELING_CONDITION, "apply.counseling_office", office))
+        else:
+            failed.append(_reason(area, RESIDENCY_PATH, counties))
+    other = rules.other_coverage_excluded
+    if other is not None and other.value and household.employer in (EMPLOYER_YES, UNSURE):
+        if household.employer == UNSURE:
+            text = condition_text(OTHER_COVERAGE_PATH, other)
+            unsure.append(_reason(text, OTHER_COVERAGE_PATH, other))
+            missing.append(EMPLOYER_MISSING)
+        else:
+            text = EMPLOYER_YES_TEXT.format(quote=shown_quote(other.quote or ""))
+            failed.append(_reason(text, OTHER_COVERAGE_PATH, other))
+    if failed:
+        # Any "no" on a condition wins: no help from this program, and never a word on help
+        # elsewhere being refused.
+        return EligibilityResult(
+            Tier.NOT_ELIGIBLE, result.fpl_percent, reasons=tuple(failed), warnings=OTHER_ROUTES
+        )
+    if unsure:
+        # Then any "not sure": no answer either way from the hospital's own program.
+        return EligibilityResult(
+            Tier.NEEDS_INFO, result.fpl_percent, reasons=tuple(unsure), missing=tuple(missing)
+        )
+    rest = tuple(c for c in conditions if not (met and c.field_path == RESIDENCY_PATH))
+    scope = rules.cost_sharing_scope
+    if result.tier is Tier.FREE and household.insured and scope is not None and scope.value:
+        # Page 9, clause (2) ties help with co-payments to State Programs and the Health Safety
+        # Net; for other insurance the policy does not say, so the hospital decides.
+        rest = (*rest, _reason(COST_SHARING_CONDITION, COST_SHARING_PATH, scope))
+    unanswered = tuple(
+        path
+        for path, cited, answer in (
+            (RESIDENCY_PATH, counties, household.county),
+            (OTHER_COVERAGE_PATH, other, household.employer),
+        )
+        if cited is not None and cited.value and answer is None
+    )
+    return replace(result, reasons=(*result.reasons, *met), conditions=rest, unanswered=unanswered)
+
+
+# The conditions whose answers the household step asks for.
+ANSWERED_PATHS = (RESIDENCY_PATH, OTHER_COVERAGE_PATH)
+
+
+def ruled_out(result: EligibilityResult) -> bool:
+    """An answer (another county, job coverage) rules out the hospital's own program."""
+    return result.tier is Tier.NOT_ELIGIBLE and _on_answer(result)
+
+
+def undecided(result: EligibilityResult) -> bool:
+    """An answer of "I'm not sure" leaves the hospital's own program open."""
+    return result.tier is Tier.NEEDS_INFO and _on_answer(result)
+
+
+def above_table(result: EligibilityResult) -> bool:
+    """An income above the top of a table whose policy names other routes: no row, no denial."""
+    return (
+        result.tier is Tier.UNKNOWN
+        and bool(result.reasons)
+        and result.reasons[0].field_path == ABOVE_TABLE_PATH
+    )
+
+
+def _on_answer(result: EligibilityResult) -> bool:
+    return bool(result.reasons) and result.reasons[0].field_path in ANSWERED_PATHS
+
+
+def _evaluate(sheet: ProcedureSheet, household: Household) -> EligibilityResult:
     eligibility = sheet.eligibility
     warnings: tuple[str, ...] = ()
     if eligibility.asset_test is not None and eligibility.asset_test.value:

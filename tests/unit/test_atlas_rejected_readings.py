@@ -157,7 +157,9 @@ def test_approve_cannot_publish_a_sheet_a_finding_holds(monkeypatch):
         result = rebuild_from_sources(session, reading(southcoast), "220074", TODAY)
         assert result.outcome == "held"
         assert repo.awaiting_check(session, "220074") is None
-        assert approve_sheet(session, "220074", "A. Person", NOW).endswith("unchanged")
+        assert approve_sheet(session, "220074", "A. Person", NOW, kind="person").endswith(
+            "unchanged"
+        )
         assert repo.published_sheet(session, "220074") is None
 
 
@@ -232,7 +234,7 @@ def test_approve_refuses_a_released_copy_that_still_quotes_a_rejected_reading(cc
         assert "wait for a person's check" in release(session, ccn, "owner", NOW)
     with pytest.raises(ValueError, match=f"audit upheld as wrong \\({FREE}\\)"):
         with session_scope(engine) as session:
-            approve_sheet(session, ccn, "A. Person", NOW)
+            approve_sheet(session, ccn, "A. Person", NOW, kind="person")
     with session_scope(engine) as session:
         assert repo.published_sheet(session, ccn) is None
         assert repo.awaiting_check(session, ccn) is not None  # untouched: nothing was written

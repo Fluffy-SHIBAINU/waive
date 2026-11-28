@@ -192,8 +192,49 @@ def intended_sheet(session: Session, ccn: str) -> tuple[ProcedureSheet, SheetRow
 PERSON_CHECK = "person_check"
 PERSON_CHECK_REASON = (
     "a person must compare this version with the hospital's policy text before it is published "
-    "(waive atlas approve --ccn ... --by ...)"
+    "(waive atlas approve --ccn ... --checked-by-kind person|ai --by ...)"
 )
+
+
+def second_check(session: Session, ccn: str, version: int | None = None) -> dict[str, Any] | None:
+    """The newest second check that published a version of the hospital (a resolved
+    `person_check` item): who or what checked, the model and evidence of an AI reviewer, the
+    date, the version it checked and the version it published. With `version`, only the check
+    that published exactly that version: any later write (a correction, a rebuild, an import)
+    makes a new version no one has checked, and the label goes until a new approve. Every
+    check stays in the history (the review items)."""
+    query = (
+        select(ReviewItemRow)
+        .where(
+            ReviewItemRow.ccn == ccn,
+            ReviewItemRow.kind == PERSON_CHECK,
+            ReviewItemRow.status == "resolved",
+        )
+        .order_by(ReviewItemRow.id.desc())
+    )
+    for item in session.scalars(query):
+        detail = item.detail or {}
+        if version is not None and detail.get("published_version") != version:
+            return None  # the newest check covered another version
+        if detail.get("checked_by"):
+            return {
+                # Approved before the kind was recorded: a person's name (--by was a name).
+                "kind": detail.get("checked_by_kind") or "person",
+                "by": detail["checked_by"],
+                "model": detail.get("model"),
+                "evidence": detail.get("evidence"),
+                "date": detail.get("checked_on") or str(detail.get("checked_at", ""))[:10],
+                "version": detail.get("version"),
+                "published_version": detail.get("published_version"),
+            }
+    return None
+
+
+def second_check_line(check: dict[str, Any]) -> str:
+    """The plain line the atlas page shows for it."""
+    if check["kind"] == "ai":
+        return f"Second check by an AI reviewer ({check['model']}), {check['date']}"
+    return f"Second check by {check['by']}, {check['date']}"
 
 
 def review_required(state: str) -> bool:

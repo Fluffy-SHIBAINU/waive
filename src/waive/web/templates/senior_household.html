@@ -13,6 +13,26 @@
   </div>
   <label for="more">More than 8? Type how many people</label>
   <input id="more" name="more" type="number" inputmode="numeric" min="9" max="20">
+  {% if case.counties %}
+  {# Only where the hospital's own program lists counties (Eligibility.residency_counties). #}
+  <h2 id="county-question">Which county do you live in?</h2>
+  <div class="choices" role="radiogroup" aria-labelledby="county-question">
+    {% for county in case.counties %}
+    <label class="btn"><input type="radio" name="county" value="{{ county }}" required{% if case.county == county %} checked{% endif %}> {{ county }} County</label>
+    {% endfor %}
+    <label class="btn wide"><input type="radio" name="county" value="other"{% if case.county == "other" %} checked{% endif %}> Another county or another state</label>
+    <label class="btn wide"><input type="radio" name="county" value="unsure"{% if case.county == "unsure" %} checked{% endif %}> I'm not sure</label>
+  </div>
+  {% endif %}
+  {% if case.asks_employer %}
+  {# Only where the hospital's own program excludes people who can get employer coverage. #}
+  <h2 id="employer-question">Can you get health insurance through a job, yours or a family member's?</h2>
+  <div class="choices" role="radiogroup" aria-labelledby="employer-question">
+    <label class="btn"><input type="radio" name="employer" value="yes" required{% if case.employer == "yes" %} checked{% endif %}> Yes</label>
+    <label class="btn"><input type="radio" name="employer" value="no"{% if case.employer == "no" %} checked{% endif %}> No</label>
+    <label class="btn wide"><input type="radio" name="employer" value="unsure"{% if case.employer == "unsure" %} checked{% endif %}> I'm not sure</label>
+  </div>
+  {% endif %}
   <h2>Do you have {{ card }} or a QMB card?</h2>
   <p class="muted">{{ card }} is Medicaid in your state. QMB means Qualified Medicare Beneficiary; it is printed on some Medicaid cards.</p>
   <div class="choices">

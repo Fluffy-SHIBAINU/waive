@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{% if case.next_step == "ship" %}What to do next{% elif case.next_step != "fap" %}Your letter{% else %}Your form and reminders{% endif %}{% endblock %}
+{% block title %}{% if case.next_step == "ship" %}What to do next{% elif case.next_step != "fap" %}Your letter{% else %}Your {{ case.paper }} and reminders{% endif %}{% endblock %}
 {% block content %}
 {% if case.next_step == "ship" %}
 <h1>What to do next</h1>
@@ -45,10 +45,10 @@
   <li>If {{ packet.hospital_name }} already gave you financial assistance for this visit, a copy of that letter</li>
 </ul>
 {% else %}
-<h1>Your form and reminders</h1>
-<p class="big">Your form is ready.{% if not sent %} Print it, sign it, and send it to the hospital.{% endif %}</p>
+<h1>Your {{ case.paper }} and reminders</h1>
+<p class="big">Your {{ case.paper }} is ready.{% if not sent %} Print it, sign it, and send it to the hospital.{% endif %}</p>
 <p><a href="{{ links.packet }}" class="btn primary">Download the packet (PDF)</a></p>
-<p class="muted">The packet has a letter to the hospital, your details and a list of what to put with it.</p>
+<p class="muted">The packet has a letter {% if case.state_first %}asking the hospital's financial counselors to help you apply{% else %}to the hospital{% endif %}, your details and a list of what to put with it.</p>
 
 <h2>Where to send it</h2>
 {% if packet.submit_lines %}

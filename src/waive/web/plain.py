@@ -8,7 +8,16 @@ directly."""
 from decimal import Decimal
 from typing import Any
 
-from waive.atlas.schema import DiscountTier, DocType, StateProgram, SubmitMethod
+from waive.atlas.schema import (
+    ABOVE_TABLE_ROUTES,
+    POLICY_CONDITIONS,
+    STATE_FIRST_CONDITION,
+    DiscountTier,
+    DocType,
+    StateProgram,
+    SubmitMethod,
+    residency_condition,
+)
 
 DOC_LABELS: dict[DocType, str] = {
     DocType.PHOTO_ID: "Photo ID",
@@ -30,11 +39,24 @@ FIELD_LABELS: dict[str, str] = {
     "eligibility.assistance_ceiling_fpl": "Help if income is up to",
     "eligibility.asset_test": "Counts savings and other assets",
     "eligibility.residency": "Where you must live",
+    "eligibility.residency_counties": "Where you must live for the hospital's own program",
+    "eligibility.other_coverage_excluded": "People eligible for job or State Program coverage",
+    "eligibility.state_qualified_cases": "When people with a State Program or the Health Safety Net may still be helped",
+    "eligibility.approval_required": "Final approval",
+    "eligibility.prompt_pay_not_combined": "Prompt-payment discount",
+    "eligibility.one_year_all_balances": "How long an approval lasts, and what it covers",
+    "eligibility.physician_bills": "Doctors' bills",
+    "eligibility.covered_services_only": "Covered care and providers",
+    "eligibility.patient_duties": "What the patient must do",
+    "eligibility.cost_sharing_scope": "Help with co-payments, deductibles or co-insurance",
+    "eligibility.above_table_routes": "Above the top of the table",
+    "apply.counseling_office": "Questions about this policy",
     "eligibility.insured_patients_covered": "Open to people with insurance",
     "eligibility.min_balance": "Smallest bill that qualifies",
     "eligibility.services_excluded": "Services not covered",
     "programs.presumptive": "Qualify automatically",
     "programs.state_programs": "State programs",
+    "programs.state_first": "Apply to the state first",
     "apply.form_url": "Application form",
     "apply.form_version": "Form version",
     "apply.documents_required": "Documents to send",
@@ -54,6 +76,22 @@ FIELD_LABELS: dict[str, str] = {
 }
 
 
+# The atlas page's sentence for a field said only in some answers (rules/eligibility.py).
+SITUATIONAL_LINES: dict[str, str] = {
+    "eligibility.cost_sharing_scope": (
+        "The policy links co-payment help to State Programs and the Health Safety Net. For "
+        "private or job insurance, the hospital decides."
+    ),
+    "eligibility.above_table_routes": (
+        f"The hospital's table has no row above its top band. {ABOVE_TABLE_ROUTES}"
+    ),
+    "apply.counseling_office": (
+        "The hospital's financial counseling office answers questions about this policy and "
+        "helps with applying."
+    ),
+}
+
+
 def field_label(path: str) -> str:
     """The plain label for a sheet field ("eligibility.asset_test" reads "Counts savings and other
     assets"). A field added later without a label reads as its own name in words, never as a key."""
@@ -66,6 +104,17 @@ def plain_lines(value: Any, path: str = "") -> list[str]:
     poverty level, dollars, or a count of days. Lists give one line per item, repeats dropped."""
     if value is None:
         return []
+    # A condition of the hospital's own program reads as the sentence every reader shows.
+    if path == "eligibility.residency_counties" and value:
+        return [residency_condition(value)]
+    if path == "programs.state_first" and value is True:
+        return [STATE_FIRST_CONDITION]
+    if path == "eligibility.other_coverage_excluded" and value is True:
+        return ["The policy's own words, quoted below."]
+    if path in POLICY_CONDITIONS and value is True:
+        return [POLICY_CONDITIONS[path]]
+    if path in SITUATIONAL_LINES and value is True:
+        return [SITUATIONAL_LINES[path]]
     if isinstance(value, list):
         lines: list[str] = []
         for item in value:

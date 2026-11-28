@@ -90,6 +90,9 @@ class Correction:
     was: str | None  # None: the field is empty and the correction fills it
     quote: str
     source: SourceSpec
+    # Why the entry waits (Mercy's, until its sheet is rebuilt): a run skips it unless its CCN is
+    # named with --ccn, and then refuses it as any other while the sheet is held.
+    prepared: str | None = None
 
 
 def corrections_file(name: str) -> Path:
@@ -134,7 +137,8 @@ def load_corrections(path: Path) -> list[Correction]:
         if entry["source"] not in sources:
             raise ValueError(f"correction {index}: no source {entry['source']}")
         values = {key: entry[key] for key in ENTRY_KEYS if key != "source"}
-        corrections.append(Correction(**values, source=sources[entry["source"]]))
+        prepared = entry.get("prepared")
+        corrections.append(Correction(**values, source=sources[entry["source"]], prepared=prepared))
     pairs = [(c.ccn, c.field) for c in corrections]
     if len(set(pairs)) != len(pairs):
         raise ValueError("a hospital's field is corrected twice")
@@ -354,9 +358,12 @@ def _correct_hospital(
     is refused or nothing changes."""
     label = f"{hospital.ccn} {hospital.name}"
     found = repo.latest_sheet(run.session, hospital.ccn)
+    # A version waiting for a second check (WAIVE_REVIEW_REQUIRED_STATES) may be corrected: the
+    # corrected version waits in its place, so the second check covers what goes live.
+    waiting = repo.awaiting_check(run.session, hospital.ccn) is not None
     if repo.open_hold(run.session, hospital.ccn) is not None:
         refusal = "on hold; corrections wait for `waive atlas release`"
-    elif found is None or found[0].status is not SheetStatus.PUBLISHED:
+    elif found is None or (found[0].status is not SheetStatus.PUBLISHED and not waiting):
         refusal = "its newest sheet is not published"
     elif mismatch := [c.hospital for c in corrections if c.hospital != hospital.name]:
         refusal = f"the file names it {mismatch[0]}"
@@ -371,12 +378,16 @@ def _correct_hospital(
     for correction in corrections:
         updated = _correct_field(run, hospital, updated, correction, out, diff)
     changed = updated != sheet
-    after = f" -> version {sheet.version + 1} published" if changed else ", unchanged"
-    lines.append(f"{label}: version {sheet.version} published{after}")
+    state = "waiting for a second check" if waiting else "published"
+    after = f" -> version {sheet.version + 1} {state}" if changed else ", unchanged"
+    lines.append(f"{label}: version {sheet.version} {state}{after}")
     lines.extend(out)
     if not changed or any(REFUSED in line for line in out):
         return None
-    return updated.model_copy(update={"version": sheet.version + 1}), diff
+    # Written as published: a waiting copy's correction is then gated again (no check passed).
+    return updated.model_copy(
+        update={"version": sheet.version + 1, "status": SheetStatus.PUBLISHED}
+    ), diff
 
 
 def _rejected(found: Mapping[str, Recheck], ccn: str) -> list[tuple[str, str]]:
@@ -398,9 +409,14 @@ def apply_corrections(
     if ccns and (unknown := sorted(set(ccns) - {c.ccn for c in corrections})):
         lines.append(f"{REFUSED}: not in the corrections file: {', '.join(unknown)}")
     by_ccn: dict[str, list[Correction]] = {}
+    skipped: dict[str, Correction] = {}
     for correction in corrections:
-        if not ccns or correction.ccn in ccns:
+        if correction.prepared and not (ccns and correction.ccn in ccns):
+            skipped.setdefault(correction.ccn, correction)
+        elif not ccns or correction.ccn in ccns:
             by_ccn.setdefault(correction.ccn, []).append(correction)
+    for ccn, correction in skipped.items() if not ccns else ():
+        lines.append(f"{ccn} {correction.hospital}: skipped: {correction.prepared}")
     hospitals = {ccn: repo.lock_hospital(session, ccn) for ccn in by_ccn}
     states = sorted({row.state for row in hospitals.values() if row is not None})
     before = {entry.ccn: entry for state in states for entry in recheck_sheets(session, state)}
@@ -411,12 +427,14 @@ def apply_corrections(
         if hospital is None:
             lines.append(f"{ccn}: {REFUSED}: not in the registry")
             continue
+        waiting = repo.awaiting_check(session, ccn) is not None
         corrected = _correct_hospital(run, hospital, group, lines)
         if corrected is not None:
             # A person checked the new quote against the policy body (the file under review), so
             # no person's check waits for it (repo.needs_person_check). A filled field's new value
-            # goes live on that check alone, with no name recorded (atlas-baystate-tiers.md).
-            repo.add_sheet_version(session, *corrected, checked_by=CHECKED_BY)
+            # goes live on that check alone, with no name recorded (atlas-baystate-tiers.md). A
+            # correction of a version waiting for a second check waits for it in turn.
+            repo.add_sheet_version(session, *corrected, checked_by=None if waiting else CHECKED_BY)
             written[ccn] = {correction.field for correction in group}
     after = {entry.ccn: entry for state in states for entry in recheck_sheets(session, state)}
     for ccn, fields in written.items():

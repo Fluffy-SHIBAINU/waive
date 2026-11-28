@@ -16,6 +16,7 @@ from waive.db import HospitalRow, session_scope
 from waive.learning.evidence import public_flag_level, slip_cases
 from waive.ledger import web as ledger_web
 from waive.ledger.view import ledger_json, ledger_view
+from waive.rules.eligibility import program_conditions
 from waive.web.deps import deps_of, render
 
 router = APIRouter()
@@ -118,7 +119,14 @@ def atlas_json(request: Request, ccn: str) -> JSONResponse:
                 ):
                     if tier.limit:
                         dumped["limit"] = tier.limit
-            return JSONResponse({**body, "ledger": ledger_json(session, ccn)})
+            # The hospital program's conditions in plain words beside their values, likewise.
+            for reason in program_conditions(found[0]):
+                section, name = reason.field_path.split(".")
+                body[section][name]["condition"] = reason.text
+            check = repo.second_check(session, ccn, version=found[0].version)
+            return JSONResponse(
+                {**body, "second_check": check, "ledger": ledger_json(session, ccn)}
+            )
         hospital = repo.get_hospital(session, ccn)
         if hospital is None or repo.latest_sheet(session, ccn) is None:
             raise KeyError(ccn)
@@ -150,6 +158,7 @@ def atlas_sheet(request: Request, ccn: str) -> HTMLResponse:
                 website=_own_website(session, hospital) if held else None,
             )
         sheet, row = found
+        check = repo.second_check(session, ccn, version=sheet.version)
         sources = {s.id: s for s in sheet.sources}
         fields = [
             (path, cited, sources.get(cited.source_id)) for path, cited in sheet.field_paths()
@@ -163,6 +172,7 @@ def atlas_sheet(request: Request, ccn: str) -> HTMLResponse:
             flag=public_flag_level(session, ccn),
             slip_count=slip_cases(session, ccn),
             ledger=ledger_view(session, ccn),
+            second_check=repo.second_check_line(check) if check else None,
         )
 
 

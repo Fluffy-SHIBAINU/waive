@@ -75,7 +75,7 @@ def test_a_build_waits_for_a_person_and_approve_publishes_it_recording_who_and_w
         assert repo.published_sheet(session, "220031") is None
         assert checks(session) == [("open", {"version": 1, "reason": repo.PERSON_CHECK_REASON})]
 
-        line = approve_sheet(session, "220031", CHECKER, NOW)
+        line = approve_sheet(session, "220031", CHECKER, NOW, kind="person")
         assert line == (
             f"220031 REAL GENERAL HOSPITAL: version 1 checked by {CHECKER}; version 2 published; "
             "goes live: free care to 250%; before: no sheet"
@@ -88,7 +88,7 @@ def test_a_build_waits_for_a_person_and_approve_publishes_it_recording_who_and_w
         assert (detail["checked_by"], detail["checked_at"]) == (CHECKER, NOW.isoformat())
         assert detail["published_version"] == 2
         # Twice: nothing more happens.
-        assert approve_sheet(session, "220031", CHECKER, NOW).endswith("unchanged")
+        assert approve_sheet(session, "220031", CHECKER, NOW, kind="person").endswith("unchanged")
         assert repo.latest_sheet(session, "220031")[1].version == 2
 
 
@@ -118,7 +118,7 @@ def test_a_rebuild_that_changes_a_live_sheet_takes_its_page_down_until_approved(
         assert repo.published_sheet(session, "220031") is None
         sheet, _ = repo.latest_sheet(session, "220031")
         assert sheet.eligibility.free_care_max_fpl.value == 300
-        assert approve_sheet(session, "220031", CHECKER, NOW).endswith(
+        assert approve_sheet(session, "220031", CHECKER, NOW, kind="person").endswith(
             "goes live: free care to 300%; before: free care to 250%"
         )
         live, _ = repo.published_sheet(session, "220031")
@@ -137,7 +137,7 @@ def test_approve_never_publishes_a_version_the_pipeline_held_for_its_own_reason(
         assert not any("person's check" in note for note in result.notes)
         assert repo.awaiting_check(session, "220031") is None
         assert [status for status, _ in checks(session)] == ["dismissed"]
-        assert approve_sheet(session, "220031", CHECKER, NOW).endswith(
+        assert approve_sheet(session, "220031", CHECKER, NOW, kind="person").endswith(
             "no version waits for a person's check; unchanged"
         )
         assert repo.published_sheet(session, "220031") is None
@@ -174,7 +174,7 @@ def test_a_writer_that_carries_the_status_forward_keeps_a_waiting_version_waitin
         assert written is not None and (written.version, written.status) == (2, "held")
         item = repo.awaiting_check(session, "220031")
         assert item is not None and item.detail["version"] == 2
-        approve_sheet(session, "220031", CHECKER, NOW)
+        approve_sheet(session, "220031", CHECKER, NOW, kind="person")
         sheet, _ = repo.published_sheet(session, "220031")
         assert sheet.apply.documents_reported is not None
 
@@ -189,12 +189,12 @@ def test_release_in_a_review_required_state_ends_the_hold_and_publishes_nothing(
         assert line == (
             "220031 REAL GENERAL HOSPITAL: released; nothing published: MA sheets wait for a "
             "person's check; after comparing version 2 with the policy text: "
-            "waive atlas approve --ccn 220031 --by <name>"
+            "waive atlas approve --ccn 220031 --checked-by-kind person|ai --by <name>"
         )
         assert repo.open_hold(session, "220031") is None
         assert repo.published_sheet(session, "220031") is None
         assert repo.latest_sheet(session, "220031")[1].version == 2  # no extra version
-        assert approve_sheet(session, "220031", CHECKER, NOW).startswith(
+        assert approve_sheet(session, "220031", CHECKER, NOW, kind="person").startswith(
             f"220031 REAL GENERAL HOSPITAL: version 2 checked by {CHECKER}; version 3 published"
         )
 
@@ -204,7 +204,7 @@ def test_approve_refuses_a_hospital_on_hold(gated):
     with session_scope(engine) as session:
         hold(session, ["220031"], "rechecking", "owner", NOW)
     with pytest.raises(ValueError, match="on hold"), session_scope(engine) as session:
-        approve_sheet(session, "220031", CHECKER, NOW)
+        approve_sheet(session, "220031", CHECKER, NOW, kind="person")
 
 
 def test_correct_keeps_a_corrected_sheet_published(tmp_path, monkeypatch):
@@ -237,7 +237,7 @@ def test_another_state_is_not_gated(monkeypatch):
 
 def test_approve_needs_a_name_and_the_command_requires_by(gated, monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="--by"), session_scope(make_engine_with_hospital()) as s:
-        approve_sheet(s, "229999", "  ", NOW)
+        approve_sheet(s, "229999", "  ", NOW, kind="person")
     monkeypatch.chdir(tmp_path)
     url = f"sqlite:///{tmp_path / 'local.db'}"
     monkeypatch.setenv("WAIVE_DATABASE_URL", url)
@@ -247,11 +247,15 @@ def test_approve_needs_a_name_and_the_command_requires_by(gated, monkeypatch, tm
         repo.upsert_hospital(session, REAL_HOSPITAL)
         build_hospital(session, FakeGateway(), FakeAI(), "220031", TODAY)
 
+    def plain(result) -> str:
+        return re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+
     command = ["atlas", "approve", "--ccn", "220031"]
+    missing = CliRunner().invoke(app, [*command, "--by", CHECKER])
+    assert missing.exit_code == 2 and "--checked-by-kind" in plain(missing)  # no default kind
+    command += ["--checked-by-kind", "person"]
     missing = CliRunner().invoke(app, command)
-    assert missing.exit_code == 2 and "--by" in re.sub(
-        r"\x1b\[[0-9;]*m", "", missing.output
-    )  # no default name
+    assert missing.exit_code == 2 and "--by" in plain(missing)  # no default name
     blank = CliRunner().invoke(app, [*command, "--by", " "])
     assert blank.exit_code == 1 and "--by" in blank.output
     dry = CliRunner().invoke(app, [*command, "--by", CHECKER, "--dry-run"])
@@ -313,7 +317,7 @@ def test_an_owner_hold_on_a_waiting_version_keeps_it_waiting_unless_the_pipeline
         hold(session, ["220031"], "rechecking", "owner", NOW)  # nothing to take down
         assert release(session, "220031", "owner", NOW).endswith(
             "after comparing version 1 with the policy text: "
-            "waive atlas approve --ccn 220031 --by <name>"
+            "waive atlas approve --ccn 220031 --checked-by-kind person|ai --by <name>"
         )
         # Held again, and meanwhile the pipeline holds the same sheet for its own reason.
         hold(session, ["220031"], "rechecking", "owner", NOW)
@@ -322,5 +326,5 @@ def test_an_owner_hold_on_a_waiting_version_keeps_it_waiting_unless_the_pipeline
         assert release(session, "220031", "owner", NOW).endswith(
             "version 1 is held by the pipeline, an admin decides"
         )
-        assert approve_sheet(session, "220031", CHECKER, NOW).endswith("unchanged")
+        assert approve_sheet(session, "220031", CHECKER, NOW, kind="person").endswith("unchanged")
         assert repo.published_sheet(session, "220031") is None

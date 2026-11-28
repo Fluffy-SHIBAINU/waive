@@ -61,6 +61,16 @@ def _occurs_at_word_start(
 
 
 SPAN_SEPARATOR = " || "
+# What a reader sees between the spans of such a quote; the stored quote keeps " || ".
+SHOWN_SEPARATOR = " \u2026 "
+
+
+def shown_quote(quote: str) -> str:
+    """A quote as every patient-facing page and the packet print it: a multi-span quote's spans
+    joined by an ellipsis, never the " || " that quote_found splits on."""
+    return SHOWN_SEPARATOR.join(
+        part.strip() for part in quote.split(SPAN_SEPARATOR) if part.strip()
+    )
 
 
 def quote_found(quote: str, document_text: str) -> bool:
@@ -1700,11 +1710,41 @@ def supported_providers(value: list[str], quote: str) -> list[str]:
     return kept
 
 
+def supported_counties(value: list[str], quote: str) -> list[str]:
+    """The listed counties the quote names, from a quote about counties (Baystate, page 9:
+    "Franklin, Hampden, Hampshire and Worcester counties"): every reader names them as the
+    places whose residents the hospital's own program covers."""
+    text = normalize(quote)
+    if _COUNTY_WORD.search(text) is None:
+        raise ValueError("quote names no county")
+    kept = [
+        item
+        for item in dict.fromkeys(value)
+        if re.search(rf"(?<![a-z]){re.escape(normalize(item))}(?![a-z])", text)
+    ]
+    if not kept:
+        raise ValueError("none of the listed counties is named in the quote")
+    return kept
+
+
+# programs.state_first: every reader says the patient applies to the state programs first and
+# that this application is also the hospital's (Baystate, pages 11-12), so the quote must say so.
+_STATE_FIRST = re.compile(
+    r"(?<![a-z])(?:first apply|apply\b[^.]{0,60}\bfirst|will serve as\b[^.]{0,40}\bapplication)"
+)
+STATE_FIRST_REASON = "quote does not say patients apply to the state programs first"
+# eligibility.other_coverage_excluded: the quote must turn away people eligible for employer
+# coverage (Baystate, page 9).
+_OTHER_COVERAGE = re.compile(r"(?<![a-z])employer\b[^.]{0,80}\bnot be eligible")
+OTHER_COVERAGE_REASON = "quote does not say people eligible for employer coverage are not eligible"
+
+
 LIST_SUPPORT: dict[str, Callable[[Any, str], list[Any]]] = {
     "apply.documents_required": supported_doc_types,
     "apply.submit_methods": supported_submit_methods,
     "programs.presumptive": supported_programs,
     "coverage.covered_providers": supported_providers,
+    "eligibility.residency_counties": supported_counties,
 }
 LIST_REASON = "quote does not name every listed item"
 
@@ -2864,6 +2904,18 @@ def verify_sheet(
             reason := residency_problem(cited.value, cited.quote or "")
         ):
             report.rejected.append((path, reason))
+        elif (
+            path == "programs.state_first"
+            and cited.value
+            and not _STATE_FIRST.search(normalize(cited.quote or ""))
+        ):
+            report.rejected.append((path, STATE_FIRST_REASON))
+        elif (
+            path == "eligibility.other_coverage_excluded"
+            and cited.value
+            and not _OTHER_COVERAGE.search(normalize(cited.quote or ""))
+        ):
+            report.rejected.append((path, OTHER_COVERAGE_REASON))
         else:
             report.accepted.append(path)
     return report

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from waive.atlas import repo
 from waive.atlas.schema import DocType, ProcedureSheet
+from waive.atlas.verify import shown_quote
 from waive.cases.service import CaseContext, get_row
 from waive.db import CaseRow, ReviewItemRow
 from waive.learning.evidence import DOCUMENTS_PATH, SLIP_PATH, add_evidence, raise_flags
@@ -73,8 +74,9 @@ ASSISTANCE_DENIED_HELP = (
 )
 
 LIMITED_DENIED_HELP = (
-    "The policy's discount applies only to the hospital's full charges, or only under a "
-    "condition. Ask the hospital in writing which charges it counted and why it said no."
+    "The policy's help applies only to the hospital's full charges, or only under a condition, "
+    "such as where you live. Ask the hospital in writing which charges or condition it used and "
+    "why it said no."
 )
 
 APPEAL_TEXT = (
@@ -182,7 +184,11 @@ def appeal_draft(sheet: ProcedureSheet, prediction: dict[str, Any], outcome: Out
             or eligibility.discount_tiers
             or eligibility.assistance_ceiling_fpl
         )
-    quote = cited.quote if cited is not None and cited.quote else "the published income limits"
+    quote = (
+        shown_quote(cited.quote)
+        if cited is not None and cited.quote
+        else "the published income limits"
+    )
     checked_on = cited.checked_on.isoformat() if cited is not None else "recently"
     return APPEAL_TEXT.format(
         hospital=sheet.hospital.name,

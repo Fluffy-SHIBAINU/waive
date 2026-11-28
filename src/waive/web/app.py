@@ -11,6 +11,7 @@ from sqlalchemy.exc import OperationalError
 from starlette.formparsers import MultiPartParser
 
 from waive.ai.client import AIClient, AIUnavailable
+from waive.atlas.verify import shown_quote
 from waive.auth.oidc import HTTP_TIMEOUT_SECONDS, GoogleSignIn
 from waive.cases.service import TooManyReads
 from waive.cases.vault import cipher_from_settings, signer_from_settings
@@ -19,6 +20,7 @@ from waive.db import init_db, make_engine
 from waive.governor import BudgetExceeded, make_governor
 from waive.ledger import web as ledger_web
 from waive.logging_setup import configure_logging
+from waive.rules.explain import card_quotes, folded_conditions
 from waive.web.deps import STATIC_DIR, TEMPLATES_DIR, Deps, render, today_utc
 from waive.web.headers import PrivateHeaders
 from waive.web.limits import BodyLimit, RateLimiter, TooManyRequests, UploadTooLarge
@@ -113,6 +115,12 @@ def create_app(
     templates.env.filters["plain"] = plain_lines
     # `{{ path | label }}`: the plain label a reader sees in place of a sheet field's key.
     templates.env.filters["label"] = field_label
+    # `{{ cited.quote | shown_quote }}`: a multi-span quote's spans joined by an ellipsis.
+    templates.env.filters["shown_quote"] = shown_quote
+    # `{{ case.result | card_quotes }}`: the policy's lines directly under the result card.
+    templates.env.filters["card_quotes"] = card_quotes
+    # `{{ case.result | folded_conditions }}`: the conditions folded away under the card.
+    templates.env.filters["folded_conditions"] = folded_conditions
     # The footer's Kindred line (base.html): who is signed in, and where "Sign in" goes.
     templates.env.globals["kindred_reader"] = kindred_reader
     templates.env.globals["sign_in_url"] = sign_in_url

@@ -43,6 +43,8 @@ from waive.web.deps import deps_of, render
 from waive.web.limits import client_key
 from waive.web.routes_senior import (
     Step,
+    county_answer,
+    employer_answer,
     flow_links,
     long_date,
     opened,
@@ -179,6 +181,8 @@ def caregiver_correct(
     size: int = Form(1),
     annual_income: str = Form(""),
     programs: str = Form(""),
+    county: str = Form(""),
+    employer: str = Form(""),
 ):
     deps = deps_of(request)
     with session_scope(deps.engine) as session:
@@ -199,9 +203,20 @@ def caregiver_correct(
         if is_first_statement:
             corrections["is_first_statement"] = True
         # The caregiver may re-correct and re-approve; the senior link may not (see _unlocked).
-        confirm_bill(ctx, row.id, corrections, ccn=hospital_ccn or None, allow_approved=True)
+        shown = confirm_bill(
+            ctx, row.id, corrections, ccn=hospital_ccn or None, allow_approved=True
+        )
         chosen = tuple(p.strip() for p in programs.split(",") if drop_ssn(p.strip()))
-        set_household(ctx, row.id, size, to_decimal(annual_income), chosen, allow_approved=True)
+        set_household(
+            ctx,
+            row.id,
+            size,
+            to_decimal(annual_income),
+            chosen,
+            county=county_answer(county, shown.counties),  # blank keeps the answer given
+            employer=employer_answer(employer, shown.asks_employer),
+            allow_approved=True,
+        )
     return RedirectResponse(caregiver_links(token)["review"], status_code=303)
 
 

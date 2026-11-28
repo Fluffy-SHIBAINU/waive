@@ -88,11 +88,11 @@ To publish a waiting version, a person compares it with the policy text first. T
 console's sheet page, `/admin/sheets/<CCN>`, shows the versions and their quotes. Then:
 
 ```sh
-cd /opt/waive && docker compose exec app waive atlas approve --ccn <CCN> --by "<your name>" --dry-run
+cd /opt/waive && docker compose exec app waive atlas approve --ccn <CCN> --checked-by-kind person --by "<your name>" --dry-run
 ```
 
 ```sh
-cd /opt/waive && docker compose exec app waive atlas approve --ccn <CCN> --by "<your name>"
+cd /opt/waive && docker compose exec app waive atlas approve --ccn <CCN> --checked-by-kind person --by "<your name>"
 ```
 
 The command prints the version checked, the version published and the income rule that goes
@@ -109,7 +109,7 @@ The person-run commands under this setting:
 - **`waive atlas hold`** writes held versions only and works as before.
 - **`waive atlas release`** in Massachusetts ends the hold and publishes nothing. It prints
   `released; nothing published: MA sheets wait for a person's check; after comparing version N
-  with the policy text: waive atlas approve --ccn <CCN> --by <name>`. Release is not a check of
+  with the policy text: waive atlas approve --ccn <CCN> --checked-by-kind person|ai --by <name>`. Release is not a check of
   the sheet: its `--by` defaults to `user@host`, and the held copies of 220074, 220066 and 221302
   still quote the rejected words. After step 4, approve refuses those copies. Without the
   setting, release publishes such a copy as it always has: release does not read the findings.

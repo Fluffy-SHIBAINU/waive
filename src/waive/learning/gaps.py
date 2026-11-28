@@ -44,7 +44,9 @@ def gap_ask(sheet: ProcedureSheet | None) -> GapAsk | None:
     present = {path for path, _ in sheet.field_paths()}
     if sheet.completeness() < COMPLETENESS_FLOOR or "eligibility.free_care_max_fpl" not in present:
         return INCOMPLETE
-    if any(path not in present for path in GAP_FIELDS):
+    first = sheet.programs.state_first
+    if any(path not in present for path in GAP_FIELDS) and not (first and first.value):
+        # A hospital that takes the state's application has no blank form of its own to ask for.
         return MISSING_FORM
     return None
 

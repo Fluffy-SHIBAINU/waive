@@ -27,7 +27,13 @@ from waive.rules.coverage import (
     payee_route,
 )
 from waive.rules.deadlines import Deadlines, deadlines_for
-from waive.rules.eligibility import EligibilityResult, Household, Tier, evaluate_eligibility
+from waive.rules.eligibility import (
+    EligibilityResult,
+    Household,
+    Tier,
+    evaluate_eligibility,
+    ruled_out,
+)
 from waive.rules.explain import caregiver_summary, senior_message
 
 SENIOR_TTL = timedelta(days=90)
@@ -106,6 +112,24 @@ class CaseView:
     payee_name: str | None = None
     # The bill was typed in, not photographed: the income step asks for no letter either.
     typed: bool = False
+    # The hospital's own program takes the state's application, with no form of its own
+    # (programs.state_first): what Waive makes for it is a letter.
+    state_first: bool = False
+    # The counties the hospital's own program is for (Eligibility.residency_counties): the
+    # household step asks which one the patient lives in. `county` is the answer: a listed
+    # county, "other" or "unsure"; None when it was not asked.
+    counties: tuple[str, ...] = ()
+    county: str | None = None
+    # The job-coverage question (Eligibility.other_coverage_excluded): asked or not, and the
+    # answer: "yes", "no" or "unsure"; None when it was not asked.
+    asks_employer: bool = False
+    employer: str | None = None
+
+    @property
+    def paper(self) -> str:
+        """What the pages call what Waive makes: the hospital's form, or a letter (to another
+        payee, a complaint, or to a hospital that takes the state's application)."""
+        return "letter" if self.next_step != "fap" or self.state_first else "form"
 
 
 @dataclass(frozen=True)
@@ -338,6 +362,13 @@ def _evaluate(ctx: CaseContext, row: CaseRow, sealed: dict[str, Any]) -> CaseVie
             shown.under_review = True
         return shown
     sheet, _ = found
+    shown.state_first = bool(sheet.programs.state_first and sheet.programs.state_first.value)
+    listed = sheet.eligibility.residency_counties
+    shown.counties = tuple(listed.value) if listed else ()
+    shown.county = household.get("county")
+    excluded = sheet.eligibility.other_coverage_excluded
+    shown.asks_employer = bool(excluded and excluded.value)
+    shown.employer = household.get("employer")
     name = shown.hospital_name or sheet.hospital.name
     route = payee_route(sheet, bill) if bill else None
     if route is not None and route.result is not None:
@@ -351,6 +382,8 @@ def _evaluate(ctx: CaseContext, row: CaseRow, sealed: dict[str, Any]) -> CaseVie
             annual_income=shown.annual_income,
             state=row.state,
             programs=programs,
+            county=household.get("county"),
+            employer=household.get("employer"),
             # An insurance payment on the bill means insured; no payment proves nothing.
             insured=True if bill and bill.insurance_paid and bill.insurance_paid > 0 else None,
         ),
@@ -367,7 +400,9 @@ def _evaluate(ctx: CaseContext, row: CaseRow, sealed: dict[str, Any]) -> CaseVie
         shown.deadlines = deadlines_for(
             sheet, anchor, ctx.today, bill.collection_notice_date, anchor_confirmed=confirmed
         )
-    if result.tier in PREDICTED_TIERS and row.prediction is None:
+    # An answer decided by the patient's county says nothing about the sheet's income rules: no
+    # prediction, so a hospital's later help never sends the sheet back to be scouted (triage).
+    if result.tier in PREDICTED_TIERS and row.prediction is None and not ruled_out(result):
         documents = (
             sheet.apply.documents_required.value
             if sheet.apply.documents_required
@@ -380,8 +415,9 @@ def _evaluate(ctx: CaseContext, row: CaseRow, sealed: dict[str, Any]) -> CaseVie
             "predicted_documents": [doc.value for doc in documents],
             "created_on": ctx.today.isoformat(),
         }
-        if result.limit:
-            # Full charges only, or a condition Waive cannot check: a denial is no slip (triage).
+        if result.limit or result.conditions:
+            # Full charges only, or a condition Waive cannot check (a band's, or the hospital's
+            # program's: where the patient lives): a denial is no slip (triage).
             row.prediction["limited"] = True
         # An approved case that only now gets an income answer stays approved (review of 9.12).
         if row.status != "approved":
@@ -543,16 +579,25 @@ def set_household(
     annual_income: Decimal | None,
     programs: tuple[str, ...],
     *,
+    county: str | None = None,
+    employer: str | None = None,
     allow_approved: bool = False,
 ) -> CaseView:
+    """`county` answers "Which county do you live in?" and `employer` the job-coverage
+    question; None keeps the answer already given."""
     row = _row(ctx, case_id)
     _unlocked(row, allow_approved)
     sealed = _load(ctx, row)
+    before = sealed.get("household") or {}
     sealed["household"] = {
         "size": size,
         "annual_income": None if annual_income is None else str(annual_income),
         "programs": list(programs),
     }
+    for key, answer in (("county", county), ("employer", employer)):
+        kept = answer if answer is not None else before.get(key)
+        if kept is not None:  # only where the question was asked
+            sealed["household"][key] = kept
     if row.status in {"new", "bill_read"}:
         row.status = "confirmed"
     _save(ctx, row, sealed)

@@ -42,6 +42,7 @@ from waive.learning.intake import ingest_paper
 from waive.learning.outcomes import OutcomeExtract, load_outcome, outcome_text
 from waive.learning.triage import TriageResult, triage_for
 from waive.rules.coverage import cost_sharing_protected, medicaid_name
+from waive.rules.eligibility import COUNTY_OTHER, COUNTY_UNSURE, EMPLOYER_NO, EMPLOYER_YES, UNSURE
 from waive.web.deps import deps_of, render
 from waive.web.signin import keep_offer
 
@@ -400,6 +401,16 @@ def senior_household_form(request: Request, token: str, dropped: str = ""):
         return case.page("senior_household.html", shown, dropped_account=dropped == "account")
 
 
+def county_answer(answer: str, counties: tuple[str, ...]) -> str | None:
+    """The county question's answer: only what its buttons offer reaches the sealed case."""
+    return answer if answer in (*counties, COUNTY_OTHER, COUNTY_UNSURE) and counties else None
+
+
+def employer_answer(answer: str, asked: bool) -> str | None:
+    """The job-coverage question's answer: only what its buttons offer reaches the sealed case."""
+    return answer if asked and answer in (EMPLOYER_YES, EMPLOYER_NO, UNSURE) else None
+
+
 # The most people the household questions take, here and on the check page's fix form.
 MAX_HOUSEHOLD = 20
 
@@ -424,6 +435,8 @@ def senior_household(
     size: str = Form("1"),
     more: str = Form(""),
     programs: str = Form("none"),
+    county: str = Form(""),
+    employer: str = Form(""),
 ):
     with opened(request, token) as case:
         shown = case.view()
@@ -436,8 +449,22 @@ def senior_household(
                 shown,
                 problem=f"For more than 8 people, please type how many, from 9 to {MAX_HOUSEHOLD}.",
             )
+        answer = county_answer(county, shown.counties)
+        if shown.counties and answer is None:
+            return case.page(
+                "senior_household.html", shown, problem="Please pick your county, or I'm not sure."
+            )
+        job = employer_answer(employer, shown.asks_employer)
+        if shown.asks_employer and job is None:
+            return case.page(
+                "senior_household.html",
+                shown,
+                problem="Please say whether you can get health insurance through a job, or I'm not sure.",
+            )
         chosen = _programs(programs, medicaid_name(shown.state))
-        set_household(case.ctx, case.case_id, people, shown.annual_income, chosen)
+        set_household(
+            case.ctx, case.case_id, people, shown.annual_income, chosen, county=answer, employer=job
+        )
         if cost_sharing_protected(chosen):
             # A QMB or Medicaid card answers the case by itself: no income is needed (9.12).
             return case.to("result")

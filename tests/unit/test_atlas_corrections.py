@@ -457,10 +457,13 @@ def test_a_fill_never_overwrites_a_value_someone_else_put_there(engine, tmp_path
 
 
 def test_the_baystate_tier_file_fills_four_bands_on_full_charges_only():
-    corrections = load_corrections(corrections_file("ma-baystate-tiers"))
+    every = load_corrections(corrections_file("ma-baystate-tiers"))
+    # Mercy is prepared only: never applied until its sheet is rebuilt (a run skips it).
+    assert {c.ccn for c in every if c.prepared} == {"220066"}
+    every = [c for c in every if not c.prepared]
+    corrections = [c for c in every if c.field == "eligibility.discount_tiers"]
     assert [c.ccn for c in corrections] == ["220077", "220016", "220065", "220030"]
-    assert "220066" not in {c.ccn for c in corrections}  # Mercy waits for a rebuild
-    assert {(c.field, c.was) for c in corrections} == {("eligibility.discount_tiers", None)}
+    assert {c.was for c in every} == {None}
     percents = []
     for correction in corrections:
         [band] = Cited[list[DiscountTier]](

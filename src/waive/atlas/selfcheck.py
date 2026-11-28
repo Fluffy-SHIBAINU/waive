@@ -97,7 +97,10 @@ def expected(sheet: ProcedureSheet, percent: Decimal) -> tuple[Tier, Decimal | N
     if free is not None and percent <= free.value:
         return Tier.FREE, Decimal(100)
     top = max(tier.max_fpl_inclusive for tier in tiers) if tiers else free.value if free else None
-    return (Tier.UNKNOWN if top is not None and percent <= top else Tier.NOT_ELIGIBLE), None
+    # Above the top of a table whose policy names other routes, the table has no row: no denial.
+    routes = rules.above_table_routes is not None and rules.above_table_routes.value
+    above = Tier.UNKNOWN if routes else Tier.NOT_ELIGIBLE
+    return (Tier.UNKNOWN if top is not None and percent <= top else above), None
 
 
 def _answer(tier: Tier, percent: Decimal | None) -> str:

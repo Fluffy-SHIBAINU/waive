@@ -15,9 +15,11 @@ from reportlab.lib.units import inch
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer
 
 from waive.atlas.schema import ProcedureSheet
+from waive.atlas.verify import shown_quote
 from waive.cases.service import CaseView
 from waive.rules.coverage import COST_SHARING_RULE, medicaid_name
 from waive.rules.deadlines import ANCHOR_CAVEAT, Deadlines
+from waive.rules.eligibility import HELP_TIERS
 from waive.rules.explain import caregiver_summary
 
 DOC_LABELS = {
@@ -74,6 +76,11 @@ class PacketData:
     payee_name: str | None = None
     # The state's Medicaid name on the complaint letter (cost_sharing).
     card: str = "Medicaid"
+    # The answer offers help: the letter says "I believe I qualify"; otherwise it asks for review.
+    qualifies: bool = True
+    # The hospital's own program takes the state's application (programs.state_first): the letter
+    # asks its financial counselors to help the patient apply, as the result card promises.
+    state_first: bool = False
 
     @property
     def title(self) -> str:
@@ -118,6 +125,7 @@ def packet_data(shown: CaseView, sheet: ProcedureSheet | None, today: date) -> P
         payee_name=_clean(shown.payee_name),
         card=medicaid_name(shown.state),
         hospital_name=_clean(name) or name,
+        state_first=shown.state_first,
         submit_lines=[_clean(f"{METHOD_LABELS[m.kind]}: {m.detail}") or "" for m in methods],
         form_url=sheet.apply.form_url.value if sheet is not None and sheet.apply.form_url else None,
         patient_name=_clean(bill.patient_name) if bill else None,
@@ -127,7 +135,12 @@ def packet_data(shown: CaseView, sheet: ProcedureSheet | None, today: date) -> P
         household_size=shown.household_size,
         annual_income=shown.annual_income,
         tier_text=caregiver_summary(result, name).split("\n")[0] if result else "",
-        reasons=[(r.text, r.quote or "") for r in (result.reasons if result else [])],
+        qualifies=result is not None and result.tier in HELP_TIERS,
+        # The hospital's own conditions beside the reasons, each with the policy's words.
+        reasons=[
+            (r.text, shown_quote(r.quote) if r.quote else "")
+            for r in ((*result.reasons, *result.conditions) if result else ())
+        ],
         documents=documents,
         deadlines=shown.deadlines,
         collection_too_early=bool(shown.deadlines and shown.deadlines.collection_notice_too_early),
@@ -137,8 +150,8 @@ def packet_data(shown: CaseView, sheet: ProcedureSheet | None, today: date) -> P
 
 # The packet's one line about Social Security numbers: Waive never asks for one.
 SSN_LINE = (
-    "If the hospital's own form asks for a Social Security number, write it on that form by "
-    "hand. Waive never asks for it."
+    "If the hospital or a state application asks for a Social Security number, give it to them "
+    "directly. Waive never asks for it."
 )
 
 
@@ -309,11 +322,19 @@ def build_packet(data: PacketData) -> bytes:
         return buffer.getvalue()
     flow = [Paragraph(data.title, title), Spacer(1, 12)]
     flow.append(Paragraph(f"Date: {data.today:%B %d, %Y}", body))
-    flow.append(Paragraph(f"To: Patient Financial Services, {data.hospital_name}", body))
+    office = "Financial Counseling" if data.state_first else "Patient Financial Services"
+    flow.append(Paragraph(f"To: {office}, {data.hospital_name}", body))
     for line in data.submit_lines:
         flow.append(Paragraph(line, body))
     flow.append(Spacer(1, 12))
-    if data.statement_date:
+    if data.state_first:
+        # shortcut: names Massachusetts' programs, the only state with a sheet that sets it.
+        opening = (
+            "I am writing to ask a financial counselor to help me apply for MassHealth or the "
+            f"Health Safety Net, about {_statement_words(data)}. Your policy says that this "
+            "application also counts as my application for your own financial assistance program."
+        )
+    elif data.statement_date:
         opening = (
             "I am writing to apply for financial assistance under your Financial Assistance Policy for the "
             f"statement dated {data.statement_date:%B %d, %Y} (account "
@@ -326,13 +347,22 @@ def build_packet(data: PacketData) -> bytes:
         )
     flow.append(Paragraph(opening, body))
     flow.append(Spacer(1, 8))
-    flow.append(
-        Paragraph(f"Based on your published policy, I believe I qualify. {data.tier_text}", body)
-    )
-    for text, quote in data.reasons:
-        flow.append(Paragraph(text, body))
-        if quote:
-            flow.append(Paragraph(f'Your policy states: "{quote}"', body))
+    if data.qualifies:
+        # A state-first hospital decides after the state does: the letter claims nothing.
+        opening = (
+            data.tier_text
+            if data.state_first
+            else f"Based on your published policy, I believe I qualify. {data.tier_text}"
+        )
+        flow.append(Paragraph(opening, body))
+        for text, quote in data.reasons:
+            flow.append(Paragraph(text, body))
+            if quote:
+                flow.append(Paragraph(f'Your policy states: "{quote}"', body))
+    elif not data.state_first:
+        # No answer that offers help: the letter asks for review and argues nothing against the
+        # person (an income above the table, a county outside the program, a county not known).
+        flow.append(Paragraph("Please review my application under your published policy.", body))
     if data.collection_too_early:
         flow.append(Spacer(1, 8))
         flow.append(

@@ -948,17 +948,33 @@ def atlas_set_website(
 @atlas_app.command("approve")
 def atlas_approve(
     ccn: str = typer.Option(..., "--ccn", help="Hospital CCN"),
+    checked_by_kind: str = typer.Option(
+        ..., "--checked-by-kind", help="Who did the second check: person or ai"
+    ),
     by: str = typer.Option(
-        ..., "--by", help="Your name: the person who compared the sheet with the policy text"
+        ..., "--by", help="The person's name, or for --checked-by-kind ai the reviewer's label"
+    ),
+    model: str | None = typer.Option(None, "--model", help="For ai: the reviewer's model id"),
+    evidence: str | None = typer.Option(
+        None, "--evidence", help="For ai: path or URL of the reviewer's written reading"
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print what would change; write nothing"),
 ) -> None:
-    """Publish the version that waits for a person's check (WAIVE_REVIEW_REQUIRED_STATES), after
-    you compared it with the hospital's policy text. Records who checked it and when; a version
-    the pipeline held for a reason of its own is never published here."""
+    """Publish the version that waits for a second check (WAIVE_REVIEW_REQUIRED_STATES), after a
+    person or an AI reviewer compared it with the hospital's policy text. Records who or what
+    checked it (an AI with its model and written reading, never under a person's name) and the
+    date; a version the pipeline held for a reason of its own is never published here."""
     with session_scope(_engine(Settings())) as session:
         try:
-            line = approve_sheet(session, ccn, by, datetime.now(UTC))
+            line = approve_sheet(
+                session,
+                ccn,
+                by,
+                datetime.now(UTC),
+                kind=checked_by_kind.strip().lower(),
+                model=model,
+                evidence=evidence,
+            )
         except ValueError as error:
             typer.echo(str(error))
             raise typer.Exit(1) from error

@@ -132,7 +132,8 @@ def _settle(session: Session, result: BuildResult, status: SheetStatus) -> None:
     if waiting:
         result.notes.append(
             "stored held for a person's check: compare it with the policy text, then "
-            f"`waive atlas approve --ccn {result.ccn} --by <name>` publishes it"
+            f"`waive atlas approve --ccn {result.ccn} --checked-by-kind person|ai --by <name>` "
+            "publishes it"
         )
     published = status is SheetStatus.PUBLISHED and not on_hold and not waiting
     result.outcome = "published" if published else "held"

@@ -13,8 +13,11 @@ one, for `approve_sheet` (`waive atlas approve`), which records who compared it 
 text and when.
 """
 
+import re
+import sys
 from collections.abc import Sequence
 from datetime import datetime
+from pathlib import Path
 
 from sqlalchemy.orm import Session
 
@@ -121,7 +124,7 @@ def release(session: Session, ccn: str, by: str, now: datetime) -> str:
         return (
             f"{label}: released; nothing published: {hospital.state} sheets wait for a person's "
             f"check; after comparing version {waiting.detail['version']} with the policy text: "
-            f"waive atlas approve --ccn {ccn} --by <name>"
+            f"waive atlas approve --ccn {ccn} --checked-by-kind person|ai --by <name>"
         )
 
     if blocked != sheet.version:
@@ -145,15 +148,77 @@ def release(session: Session, ccn: str, by: str, now: datetime) -> str:
     )
 
 
-def approve_sheet(session: Session, ccn: str, by: str, now: datetime) -> str:
-    """Publish the version a person compared with the hospital's policy text, in a state where
-    new versions wait for that (WAIVE_REVIEW_REQUIRED_STATES, repo.needs_person_check). Only the
-    version its open `person_check` item names is published, and only while it is the newest: a
-    version the pipeline held for a reason of its own is never published here. The item records
-    who checked it and when. `by` is the person's name; nothing in the pipeline calls this
-    (`waive atlas approve` does, and requires --by)."""
+# Who may do the second check: a person, or an AI reviewer recorded as that, never as a person.
+CHECK_KINDS = ("person", "ai")
+# "A. Person", "Jane Doe", "Mary-Ann O'Neil": two or more capitalised words of letters only.
+_PERSON_NAME = re.compile(r"[A-Z][a-z'\u2019-]*\.?(?:\s+[A-Z][a-z'\u2019-]*\.?)+")
+
+
+# An AI reviewer's written reading lives in the repository (docs/reviews/second-read/): given as a
+# path in the checkout, or as a URL to the repository.
+REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_URL = "https://github.com/Fluffy-SHIBAINU/waive-data/"
+
+
+def evidence_problem(evidence: str) -> str | None:
+    """Why `--evidence` is not a file in the repository or a URL to it, or None."""
+    given = evidence.strip()
+    if given.startswith(REPO_URL):
+        return None
+    inside = "://" not in given and not given.startswith(("/", "~", "\\"))
+    if not inside or ".." in Path(given).parts:
+        return f"--evidence must be a path inside the repository or a URL under {REPO_URL}"
+    if not (REPO_ROOT / given).is_file():
+        return f"--evidence {given} is not a file in the repository"
+    return None
+
+
+def check_problem(kind: str, by: str, model: str | None, evidence: str | None) -> str | None:
+    """Why a second check cannot be recorded as given, or None: the record must say honestly
+    who or what checked (person or ai), and an AI reviewer's model and written reading."""
+    if kind not in CHECK_KINDS:
+        return "--checked-by-kind must be person or ai"
     if not by.strip():
-        raise ValueError("approve needs the name of the person who compared the sheet (--by)")
+        return "approve needs the name of who checked the sheet (--by)"
+    if kind == "person":
+        if model or evidence:
+            return "--model and --evidence are for --checked-by-kind ai"
+        return None
+    if not (model or "").strip():
+        if _PERSON_NAME.fullmatch(by.strip()):
+            return (
+                f"--checked-by-kind ai with --by {by.strip()!r}, which looks like a person's "
+                "name, and no --model: an AI check names its model; a person's check is "
+                "--checked-by-kind person"
+            )
+        return "an AI check needs --model: the model id of the reviewer"
+    if not (evidence or "").strip():
+        return "an AI check needs --evidence: the path or URL of its written reading"
+    return evidence_problem(evidence or "")
+
+
+def approve_sheet(
+    session: Session,
+    ccn: str,
+    by: str,
+    now: datetime,
+    *,
+    kind: str,
+    model: str | None = None,
+    evidence: str | None = None,
+) -> str:
+    """Publish the version a person or an AI reviewer compared with the hospital's policy text,
+    in a state where new versions wait for that (WAIVE_REVIEW_REQUIRED_STATES,
+    repo.needs_person_check). Only the version its open `person_check` item names is published,
+    and only while it is the newest: a version the pipeline held for a reason of its own is never
+    published here. The item records who or what checked it (`kind` person or ai, `by`, an AI's
+    `model` and `evidence`) and the date. Nothing in the pipeline may call this: `waive atlas
+    approve` does, and a caller inside the waive package other than the command is refused."""
+    caller = sys._getframe(1).f_globals.get("__name__", "")
+    if caller.startswith("waive.") and caller != "waive.cli":
+        raise ValueError(f"approve is never run by pipeline code ({caller})")
+    if problem := check_problem(kind, by, model, evidence):
+        raise ValueError(problem)
     [hospital] = _known(session, [ccn])
     label = f"{hospital.ccn} {hospital.name}"
     if (current := repo.open_hold(session, ccn)) is not None:
@@ -180,7 +245,15 @@ def approve_sheet(session: Session, ccn: str, by: str, now: datetime) -> str:
             f"({', '.join(rejected)}); rebuild or correct it first; nothing published"
         )
     before = _last_published(session, ccn)
-    item.detail = {**item.detail, "checked_by": by.strip(), "checked_at": now.isoformat()}
+    item.detail = {
+        **item.detail,
+        "checked_by": by.strip(),
+        "checked_by_kind": kind,
+        "model": model.strip() if model else None,
+        "evidence": evidence.strip() if evidence else None,
+        "checked_on": now.date().isoformat(),
+        "checked_at": now.isoformat(),
+    }
     item.status = "resolved"
     session.flush()
     restored = sheet.model_copy(update={"status": SheetStatus.PUBLISHED})
@@ -188,7 +261,8 @@ def approve_sheet(session: Session, ccn: str, by: str, now: datetime) -> str:
     if written is None:  # cannot happen: the status changes, so the diff is never empty
         raise RuntimeError(f"{ccn}: the approved version was not written")
     item.detail = {**item.detail, "published_version": written.version}
+    who = by.strip() if kind == "person" else f"an AI reviewer, {by.strip()} ({model})"
     return (
-        f"{label}: version {sheet.version} checked by {by.strip()}; version {written.version} "
+        f"{label}: version {sheet.version} checked by {who}; version {written.version} "
         f"published; goes live: {income_rule(restored)}; before: {income_rule(before)}"
     )
