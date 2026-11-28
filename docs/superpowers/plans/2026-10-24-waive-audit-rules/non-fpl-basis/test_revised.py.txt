@@ -60,7 +60,7 @@ for name,p in (("cand",cand),("rev",rev)):
     hits=[(r['ccn'],r['field']) for r in rows if any(p(r['quote'] or '',x) for x in vals(r['field'],r['value']))]
     print(name,'published hits',len(hits),hits)
 # every sheet version in DB
-con=sqlite3.connect("file:/Users/grey/Desktop/dev/nebius_hackathon/var/waive.db?mode=ro",uri=True)
+con=sqlite3.connect("file:[local path removed]?mode=ro",uri=True)
 nf=0; H=collections.defaultdict(set)
 for ccn,ver,st,body in con.execute("select ccn,version,status,body from sheets"):
     b=json.loads(body); el=b.get('eligibility') or {}

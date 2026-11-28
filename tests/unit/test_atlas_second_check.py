@@ -17,7 +17,9 @@ from tests.unit.test_pipeline import REAL_HOSPITAL, TODAY, FakeAI, FakeGateway
 from tests.unit.test_web_app import make_client
 
 MODEL = "claude-opus-5-5"
-EVIDENCE = "docs/reviews/second-read/baystate_ai_second_read_v2_fulltext_2026-11-27.md"
+# Any file in the repository: the real readings live in docs/reviews/, which never leaves the
+# private repository (scripts/publish_public.sh), so the tests use a file both repositories have.
+EVIDENCE = "docs/runbooks/atlas-baystate-tiers.md"
 
 
 @pytest.mark.parametrize(

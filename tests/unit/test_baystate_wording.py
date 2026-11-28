@@ -308,13 +308,15 @@ def test_a_rebuild_held_for_a_check_hides_the_label_until_a_new_approve(gated): 
 
 # The evidence of an AI check: a file in the repository, or a URL to it, nothing else
 
-GOOD = "docs/reviews/second-read/baystate_ai_second_read_v2_fulltext_2026-11-27.md"
+# Any file in the repository: the real readings live in docs/reviews/, which never leaves the
+# private repository (scripts/publish_public.sh), so the test uses a file both repositories have.
+GOOD = "docs/runbooks/atlas-baystate-tiers.md"
 
 
 @pytest.mark.parametrize(
     "evidence",
     [
-        "/Users/someone/reading.md",
+        "/opt/elsewhere/reading.md",
         "~/reading.md",
         "../outside.md",
         "docs/../../outside.md",
@@ -332,4 +334,4 @@ def test_evidence_in_the_repository_or_a_url_to_it_passes():
     assert evidence_problem(GOOD) is None
     url = f"https://github.com/Fluffy-SHIBAINU/waive-data/blob/main/{GOOD}"
     assert evidence_problem(url) is None
-    assert evidence_problem("docs/reviews/second-read/README.md") is None
+    assert evidence_problem("README.md") is None

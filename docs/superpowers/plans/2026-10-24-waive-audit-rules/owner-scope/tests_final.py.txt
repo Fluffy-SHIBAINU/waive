@@ -3,7 +3,7 @@ from datetime import date
 sys.path.insert(0, "/private/tmp/claude-501/-Users-grey-Desktop-dev-eventhorizon/b529e6d4-a357-482a-ba81-d6830b9a174d/scratchpad/waive/audit-rest/scratch-owner-scope")
 from candidate_final import foreign_documents, sibling_policies
 from waive.atlas.schema import HospitalRef, SourceDoc, SourceKind
-con = sqlite3.connect("file:/Users/grey/Desktop/dev/nebius_hackathon/var/waive.db?mode=ro", uri=True)
+con = sqlite3.connect("file:[local path removed]?mode=ro", uri=True)
 Q = "select ccn,name,city,state,zip,phone,ownership,website_domain from hospitals"
 def ref(r, **o):
     d = dict(ccn=r[0], name=r[1], city=r[2], state=r[3], zip=r[4], phone=r[5], ownership=r[6], website_domain=r[7]); d.update(o); return HospitalRef(**d)
