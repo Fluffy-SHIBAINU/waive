@@ -15,6 +15,11 @@ Master plan: `docs/superpowers/plans/2026-10-02-waive-master-plan.md` · Spec: `
 - Remote: `origin` = https://github.com/Fluffy-SHIBAINU/waive (created **private** 2026-10-09 at the user's request under gate U8.1; flip to public is a separate user decision). Push with `git -c credential.helper= -c credential.helper='!gh auth git-credential' push` — the account has no SSH key for GitHub and `gh` holds the token; run `gh auth setup-git` once to make plain `git push` work. The four secret scans from `docs/devpost/checklist.md` were run clean before the first push.
 - Spend so far is in the table below; the ledger file `var/usage.jsonl` is the source of truth once code exists.
 
+## Before exporting to the public repository
+
+- Export only with `scripts/publish_public.sh`. It strips `data/` and the private atlas reports from every commit, refuses to push if any is left, and runs the tests on the copy. Never push to the public repository by hand.
+- Redact local file-system paths in `data/atlas-eve-verified/` (the `sources_dir` values such as `/Users/<name>/waive-atlas/sources`) and in `docs/reviews/second-read/` before any export to the public repository.
+
 ## User gates (only the user closes these)
 
 - [x] **U0.1** Token Factory key is in `.env` (closed 2026-10-02 17:05; the user had put it in `.env.example`, which git tracks — the orchestrator moved all three values to `.env` and blanked the template before anything was committed; git history never contained a key).
