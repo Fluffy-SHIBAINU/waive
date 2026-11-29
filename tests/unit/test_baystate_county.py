@@ -41,12 +41,14 @@ from tests.unit.test_baystate_conditions import (
     html,
     stored,
 )
+from tests.unit.test_publish_public import skip_without
 from tests.unit.test_tier_scope import AT_300, NAME, limited_sheet, seeded, words_per_sentence
 from tests.unit.test_web_app import make_client
 from tests.unit.test_web_flow import sealed_of
 from tests.unit.test_web_senior import HOSPITAL, FakeAI, photo
 from tests.unit.test_web_typed import pdf_text, start
 
+skip_without(corrections_file("ma-baystate-tiers"))
 QUESTION = "Which county do you live in?"
 LIVES = f"Lives in Hampden County. {RESIDENCY}"
 # St. Example at 150% of the poverty line (free care) and 300% (its 60% band, full charges only).

@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Publish main to the public repository without the private atlas data.
 #
-# The atlas data (everything under data/, the atlas, Eve, audit, website-check and wording
-# reports, and any JSON, JSONL or CSV dump under docs/superpowers/plans) and the reviews under
-# docs/reviews/ (the AI second reads and the builder's reading) live only in the private
-# repository (origin, Fluffy-SHIBAINU/waive-data). This script clones main into a folder under
-# var/, removes those paths from every commit, checks that none is left anywhere in the
-# history, refuses if a local user path is in any file of the rewritten tip (outside
-# USER_PATH_ALLOWED), runs the tests on the result, and pushes it to the public repository.
+# The atlas data (everything under data/, the atlas files shipped under src/waive/atlas/data/,
+# the atlas, Eve, audit, website-check and wording reports, and any JSON, JSONL or CSV dump under
+# docs/superpowers/plans) and the reviews under docs/reviews/ (the AI second reads and the
+# builder's reading) live only in the private repository (origin, Fluffy-SHIBAINU/waive-data).
+# This script clones main into a folder under var/, removes those paths from every commit,
+# checks that none is left anywhere in the history, refuses if a local user path is in any file
+# of the rewritten tip (outside USER_PATH_ALLOWED), runs the tests on the result, and pushes it
+# to the public repository. Among the tests, tests/unit/test_publish_public.py fails the export
+# if any file under src/waive/atlas/data/ that is neither listed below nor on its PUBLIC list
+# would be published.
 # The rewrite is deterministic, so a later run gives the same commits for the same history and
 # the push fast-forwards. The user-path check reads the tip only: older commits keep what they
 # held.
@@ -28,8 +31,12 @@ PRIVATE_PATHS=(
   'docs/superpowers/plans/*.json'
   'docs/superpowers/plans/*.jsonl'
   'docs/superpowers/plans/*.csv'
+  # Atlas data the server reads from the package (CEO Lead, item 101, 2026-11-29).
+  src/waive/atlas/data/corrections-ma-2026-11-27.json
+  src/waive/atlas/data/corrections-ma-baystate-tiers.json
+  src/waive/atlas/data/findings-ma-2026-11-27.json
 )
-LEAK='^(data/|docs/reviews/|docs/reports/(atlas-|eve-atlas-|free-care-wording-|publication-audit|website-check-)|docs/superpowers/plans/.*\.(json|jsonl|csv)$)'
+LEAK='^(data/|docs/reviews/|docs/reports/(atlas-|eve-atlas-|free-care-wording-|publication-audit|website-check-)|docs/superpowers/plans/.*\.(json|jsonl|csv)$|src/waive/atlas/data/(corrections-ma-2026-11-27|corrections-ma-baystate-tiers|findings-ma-2026-11-27)\.json$)'
 
 # A local user's home folder, which names the user (macOS). Only the lines below may hold it, each
 # as "path|text on the line", with why.

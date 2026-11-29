@@ -36,8 +36,10 @@ from tests.unit.test_pipeline import (
     FakeGateway,
     make_engine_with_hospital,
 )
+from tests.unit.test_publish_public import skip_without
 
 NAME = "ma-2026-11-27"
+skip_without(findings_file(NAME), corrections_file(NAME))
 FREE = "eligibility.free_care_max_fpl"
 CORRECTED = {"220077", "220016", "220065", "220030", "220071", "220119", "220075", "220101"}
 CORRECTED |= {"220035", "220083"}

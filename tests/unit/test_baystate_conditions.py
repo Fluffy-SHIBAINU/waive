@@ -47,10 +47,12 @@ from waive.web.plain import field_label, plain_lines
 
 from tests.unit.test_atlas_baystate_guard import EXHIBIT, POLICY_ID, sheet_for
 from tests.unit.test_case_service import TODAY, FakeAI
+from tests.unit.test_publish_public import skip_without
 from tests.unit.test_tier_scope import AT_300, NAME, limited_sheet, seeded, words_per_sentence
 from tests.unit.test_web_senior import HOSPITAL
 from tests.unit.test_web_typed import pdf_text, start
 
+skip_without(corrections_file("ma-baystate-tiers"))
 COUNTIES = ["Franklin", "Hampden", "Hampshire", "Worcester"]
 RESIDENCY = (
     "This hospital's own program is for residents of Franklin, Hampden, Hampshire or Worcester "

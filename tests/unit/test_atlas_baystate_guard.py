@@ -35,7 +35,9 @@ from waive.atlas.selfcheck import selfcheck
 from waive.db import init_db, make_engine, session_scope
 
 from tests.unit.test_atlas_guard import CHECKER, NOW
+from tests.unit.test_publish_public import skip_without
 
+skip_without(corrections_file("ma-baystate-tiers"), findings_file("ma-2026-11-27"))
 TODAY = date(2026, 11, 28)
 TIERS = load_corrections(corrections_file("ma-baystate-tiers"))
 [SPEC] = {c.source for c in TIERS}

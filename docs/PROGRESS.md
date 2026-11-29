@@ -17,7 +17,7 @@ Master plan: `docs/superpowers/plans/2026-10-02-waive-master-plan.md` · Spec: `
 
 ## Before exporting to the public repository
 
-- Export only with `scripts/publish_public.sh`. It strips `data/`, `docs/reviews/` and the private atlas reports from every commit, refuses to push if any is left, refuses if a local user path (a macOS home folder) is in any file of the exported tip outside the script's allow-list (`USER_PATH_ALLOWED`), and runs the tests on the copy. Never push to the public repository by hand.
+- Export only with `scripts/publish_public.sh`. It strips `data/`, `docs/reviews/`, the atlas files shipped under `src/waive/atlas/data/` and the private atlas reports from every commit, refuses to push if any is left, refuses if a local user path (a macOS home folder) is in any file of the exported tip outside the script's allow-list (`USER_PATH_ALLOWED`), and runs the tests on the copy. Among them, `tests/unit/test_publish_public.py` fails the export if a file under `src/waive/atlas/data/` is on neither the script's `PRIVATE_PATHS` nor the test's `PUBLIC` list (empty: none is public). Never push to the public repository by hand.
 - `data/` and `docs/reviews/` (the second reads in `docs/reviews/second-read/` among them) never leave the private repository. As a second safeguard, redact local file-system paths in `data/atlas-eve-verified/` (the `sources_dir` values such as `/Users/<name>/waive-atlas/sources`) and in `docs/reviews/second-read/` before any export to the public repository.
 - The user-path check reads only the tip. The export pushes every commit, so a path redacted later is still in the older commits it pushes.
 

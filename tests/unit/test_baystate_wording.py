@@ -37,10 +37,12 @@ from waive.rules.explain import card_quotes, caregiver_summary, senior_message
 from tests.unit.test_atlas_guard import CHECKER, NOW, gated  # noqa: F401
 from tests.unit.test_baystate_county import card, packet_and_reminders, typed
 from tests.unit.test_pipeline import REAL_HOSPITAL, TODAY, FakeAI, FakeGateway
+from tests.unit.test_publish_public import skip_without
 from tests.unit.test_tier_scope import NAME, seeded, words_per_sentence
 from tests.unit.test_web_app import make_client
 from tests.unit.test_web_senior import HOSPITAL
 
+skip_without(corrections_file("ma-baystate-tiers"), corrections_file("ma-2026-11-27"))
 TIERS = load_corrections(corrections_file("ma-baystate-tiers"))
 FREE = next(
     c

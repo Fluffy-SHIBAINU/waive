@@ -34,6 +34,7 @@ from waive.atlas.scout import source_id_for
 from waive.cli import app
 from waive.db import SourceDocRow, init_db, make_engine, session_scope
 
+from tests.unit.test_publish_public import skip_without
 from tests.unit.test_web_app import make_client
 from tests.unit.test_web_atlas import REAL_HOSPITAL, seed
 
@@ -369,6 +370,7 @@ def test_the_page_shows_when_the_quoted_document_took_effect():
 
 
 def test_the_massachusetts_file_corrects_ten_free_care_quotes_and_nothing_else():
+    skip_without(corrections_file("ma-2026-11-27"))
     corrections = load_corrections(corrections_file("ma-2026-11-27"))
     assert [c.ccn for c in corrections] == [
         "220077", "220016", "220065", "220030",
@@ -457,6 +459,7 @@ def test_a_fill_never_overwrites_a_value_someone_else_put_there(engine, tmp_path
 
 
 def test_the_baystate_tier_file_fills_four_bands_on_full_charges_only():
+    skip_without(corrections_file("ma-baystate-tiers"))
     every = load_corrections(corrections_file("ma-baystate-tiers"))
     # Mercy is prepared only: never applied until its sheet is rebuilt (a run skips it).
     assert {c.ccn for c in every if c.prepared} == {"220066"}

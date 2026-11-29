@@ -10,6 +10,7 @@ import re
 
 import pytest
 
+from waive.atlas.corrections import corrections_file
 from waive.db import CaseRow, session_scope
 from waive.rules.eligibility import (
     COUNTY_MISSING,
@@ -40,11 +41,13 @@ from tests.unit.test_baystate_county import (
     packet_and_reminders,
     typed,
 )
+from tests.unit.test_publish_public import skip_without
 from tests.unit.test_tier_scope import NAME, limited_sheet, seeded, words_per_sentence
 from tests.unit.test_web_flow import sealed_of
 from tests.unit.test_web_senior import HOSPITAL
 from tests.unit.test_web_typed import start
 
+skip_without(corrections_file("ma-baystate-tiers"))
 QUESTION = "Can you get health insurance through a job, yours or a family member&#39;s?"
 SHOWN_EXCLUSION = f'Policy says: "{OTHER.quote}"'
 
