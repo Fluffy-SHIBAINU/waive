@@ -305,6 +305,42 @@ Plan: `docs/superpowers/plans/2026-10-11-waive-phase-9-single-link-accounts.md`.
 
 ## Log
 
+- 2026-11-29 03:22–03:39Z — **Second release run: seven sheets corrected and approved; release-corrections-2 deployed** (Shawn's approval, item 75, event e1346: "All 7" sheets, "Yes, deploy it" for PR #37). In order, from the live `waive:e77c276`. No rollback was needed.
+  - **Backup before any sheet write:** `/home/ubuntu/waive-before-sheets-2026-11-29.dump` (03:22Z, 36 MB, mode 600, read back with `pg_restore -l`).
+  - **Counts before:** sheets 5,957 (max id 9329); published 1,447 (1,448 with the demo hospital 229999); held 829; review items 10,061; holds 10; cases 0.
+  - **Seven sheets corrected and approved, 03:23–03:29Z.**
+    - For each, `waive atlas correct ma-sheets-2026-11-27 --ccn <CCN>`, then one `waive atlas approve --ccn <CCN> --checked-by-kind person --by "Shawn Yoon"`. For 220086, `ma-220086-documents` ran first.
+    - Each sheet's dry run, run again first, printed the same versions and field counts as the 02:45Z dry runs, with 0 refusals.
+    - A correction stores a held version that waits for the check; the approve stores it again as published.
+    - Versions: 220086 v5 → v8 published; 220105 v6 → v8; 220119 v9 → v11; 220071 v7 → v9; 220060 v10 → v12; 220083 v8 → v10; 220029 v5 → v7.
+    - Each `/atlas/<ccn>` page answers 200 and shows the new values. Examples: Anna Jaques phone 978-463-1134, Winchester 781-744-8815, Mass General "617-726-2191 / 617-726-3884", Needham's return address in English.
+    - Only those seven sheets changed: 15 new rows, and no earlier row changed. Six application forms were stored as sources (6,383 → 6,389).
+    - Published and held counts are unchanged.
+  - **Image `waive:c3027d9`** (`Fluffy-SHIBAINU/release-corrections-2`, PR #37, on top of `e77c276`; `docs/runbooks/release-corrections-2-2026-11-29.md`) went live at 03:33Z. PR #37 is deployed, not merged.
+    - Built on the VM from `git archive` with the Dockerfile's two `--mount=type=cache` flags removed, as before. The Dockerfile, `pyproject.toml` and `uv.lock` are the same as e77c276's.
+    - The four corrections-file fingerprints matched the runbook. The four reviewed UMass copies are in the image, each hashing to its name.
+    - Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed. Every other line was checked identical.
+  - **Backups before the deploy:** `/home/ubuntu/waive-before-release-corrections-2-2026-11-29.dump` (03:31Z, mode 600, read back with `pg_restore -l`) and `/opt/waive/.env.before-release-corrections-2-2026-11-29` (it holds `WAIVE_IMAGE=waive:e77c276`).
+  - **Rollback:** set `WAIVE_IMAGE` back to `waive:e77c276` and run `docker compose up -d app`. A published sheet that carries a new field still loads in the older image; the field is dropped from the page.
+  - **Live checks on `waive:c3027d9`:**
+    - No errors in the log.
+    - /, /atlas, /stats, /healthz, /start?ccn=220086 and /static/page.js answer 200.
+    - /stats `cases`: total 0, sign_in {reached 0, passed 0}, steps all 0.
+    - Signed out, home and /start say "Sign in to start a case".
+    - `WAIVE_SCHEDULER` is off; photo upload is off.
+    - The seven approved sheets' pages show their new values. Every other sheet page of this release, and the demo hospital's, renders with no error.
+
+- 2026-11-29 02:31–02:48Z — **Release run: data cleanup, the sheet corrections and ui-micro deployed; correction dry runs** (Shawn's approval, item 75, 2026-11-28: "you do all of them i'll approve - just make sure we have a backup we can roll back to if we encounter issue"). In order, from the live `waive:6176452`; no rollback was needed.
+  - **Backups:** `/home/ubuntu/waive-before-release-run-2026-11-28.dump` (36 MB, 18 tables, read back with `pg_restore -l`), taken at 02:31Z before anything ran, and `/opt/waive/.env.before-release-run-2026-11-28` (it holds `WAIVE_IMAGE=waive:6176452`). The dump holds the deleted cases: delete it on 2026-12-06.
+  - **Cleanup (pre-referral fix 3):** before, 6 cases, all status `new`, nothing sealed, 1 to 365 days old, none in an account; 0 sign-in sessions. `waive db purge` printed "Deleted 6 abandoned and 0 expired case(s)." and "Deleted 0 expired sign-in session(s)." After: 0 cases, 0 in no account.
+  - **Image `waive:ade1081`** (`Fluffy-SHIBAINU/release-corrections`, which contains release-prereferral; `docs/runbooks/release-corrections-2026-11-28.md`), live at 02:38Z. Built on the VM from `git archive` with the Dockerfile's two `--mount=type=cache` flags removed, as before; the three corrections-file fingerprints matched the runbook. Only the `WAIVE_IMAGE` line of `/opt/waive/.env` was changed (every other line checked identical).
+  - **Live checks on `waive:ade1081`:** no errors in the log; /, /atlas, /stats, /healthz and /start?ccn=220086 answer 200; /stats `cases` {total 0, sign_in {reached 0, passed 0}}; signed out, home and /start say "Sign in to start a case"; `waive doctor` "Photo upload: off: cases are typed in" and `WAIVE_PHOTO_UPLOAD` unset; `WAIVE_SCHEDULER` off.
+  - **Image `waive:e77c276`** (`Fluffy-SHIBAINU/ui-micro`, PR #35, on top of `ade1081`), live at 02:44Z. Built the same way; fingerprints matched. Rollback: set `WAIVE_IMAGE` back to `waive:ade1081` (or to `waive:6176452`, the line in the `.env` copy) and `docker compose up -d app`.
+  - **Live checks on `waive:e77c276`:** the same checks pass, plus /stats `cases.steps` (bill, home, income, result, check, form, all 0) and /static/page.js 200. In a browser, pressing "Sign in to start a case" on the home page turned the button to "Working…", disabled and busy; the post was held back, so no count moved. The step progress line shows only on a case's full link; not seen, because no case may be made on production.
+  - **Correction dry runs** (`waive atlas correct ... --ccn ... --dry-run` on `waive:e77c276`), each "waiting for a second check" with 0 refusals: 220086 v5 → v6 for the documents file and v5 → v6 for the sheets file; 220105 v6 → v7; 220119 v9 → v10; 220071 v7 → v8; 220060 v10 → v11; 220083 v8 → v9; 220029 v5 → v6.
+  - **220163 and 220001 (UMass Memorial) were refused:** every field "could not download" an ummhealth.org source. From the VM, the app's downloader gets HTTP 403 where curl gets 200. These two cannot be corrected until that is fixed.
+  - **Nothing written by the dry runs:** the sheet, source, review-item and hold counts and the nine sheets' latest versions were the same afterwards; published 1,447, held 829. `correct` and `approve` were not run. They wait on Shawn, sheet by sheet.
+
 - 2026-11-27 — **main is ahead of the live image** (decision relayed 2026-11-27: PR #25 merges into main; this is not a release approval). Live is **`waive:6176452`** (PR #21's head). PR #24 (`Fluffy-SHIBAINU/baystate-conditions`, head `70abfd1`) and PR #25 (`Fluffy-SHIBAINU/baystate-county`, which contains every PR #24 commit) are merged into main and **NOT deployed**. The next deploy from main ships everything below.
   - **(a) Baystate wording.** No answer promises an outcome or says "Likely". The card and headline say what the hospital's table shows "for people who qualify", in the policy's own words: the page 9 exclusion quoted, the cases where the hospital may still help, the state route first. The final approval line (page 10) sits under every answer that offers help, and five more cited conditions are folded under the card: the prompt-payment discount is not combined, one year and all balances, doctors' bills, covered care and providers, the patient's duties. Above 300% the table "has no row"; it is never a denial. It shows only on a sheet that carries these fields, and today that is only the prepared Baystate corrections (`corrections-ma-baystate-tiers`), which are not applied. So no live sheet shows it.
   - **(b) County and job-coverage questions.** The household step asks "Which county do you live in?" and "Can you get health insurance through a job, yours or a family member's?" only for a hospital whose sheet carries `eligibility.residency_counties` or `eligibility.other_coverage_excluded`. The check page can show and fix both answers. Today only the prepared, unapplied Baystate corrections carry them, so no live sheet asks either question.
